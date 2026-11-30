@@ -6,6 +6,9 @@ import type { AttendanceRow, EventRow, PublicEvent, RegistrationRow } from "@/li
 export type { PublicEvent };
 
 type ParticipantAttendance = Pick<AttendanceRow, "time_in_at" | "time_out_at" | "status">;
+// Only what the participants list shows (and decrypts); skips email, token hashes and lookup digests.
+const PARTICIPANT_COLUMNS = "id, reference_code, section, registration_status, registered_at, participant_name_encrypted, student_id_encrypted";
+type ParticipantListRow = Pick<RegistrationRow, "id" | "reference_code" | "section" | "registration_status" | "registered_at" | "participant_name_encrypted" | "student_id_encrypted">;
 import type { EventParsed } from "@/lib/schemas";
 
 /** Deduplicated per request (React cache): repeated calls in one render share one query. */
@@ -133,7 +136,7 @@ export async function listParticipants(opts: {
   const embed = byAttendance ? "attendance_records!inner" : "attendance_records";
   let q = db
     .from("registrations")
-    .select(`*, ${embed}(time_in_at, time_out_at, status)`, { count: "exact" })
+    .select(`${PARTICIPANT_COLUMNS}, ${embed}(time_in_at, time_out_at, status)`, { count: "exact" })
     .eq("event_id", opts.eventId);
   if (opts.section) q = q.ilike("section", `%${opts.section}%`);
   if (opts.status === "cancelled") q = q.eq("registration_status", "cancelled");
@@ -142,9 +145,9 @@ export async function listParticipants(opts: {
   const { data, count, error } = await q;
   if (error) throw error;
   // attendance_records.registration_id is unique, so PostgREST embeds it as a single object, not an array.
-  const rows = ((data ?? []) as unknown as (RegistrationRow & { attendance_records: ParticipantAttendance | ParticipantAttendance[] | null })[]).map(
+  const rows = ((data ?? []) as unknown as (ParticipantListRow & { attendance_records: ParticipantAttendance | ParticipantAttendance[] | null })[]).map(
     ({ attendance_records: att, ...reg }) => ({
-      ...(reg as RegistrationRow),
+      ...(reg as ParticipantListRow),
       attendance: (Array.isArray(att) ? att[0] : att) ?? null,
     }),
   );

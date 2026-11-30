@@ -59,8 +59,8 @@ export type DeleteActionResult = { ok: true } | { ok: false; error: string; fiel
 
 export async function deleteEventAction(id: string, confirmName: string, reason: string): Promise<DeleteActionResult> {
   try {
-    const staff = await requirePermission("events.manage");
-    const event = await getEventById(id);
+    // The read runs alongside the permission check; nothing is returned or changed until both pass.
+    const [staff, event] = await Promise.all([requirePermission("events.manage"), getEventById(id)]);
     if (!event) return { ok: false, error: "This event no longer exists." };
     if (confirmName.trim() !== event.name.trim()) return { ok: false, field: "confirm", error: "The name doesn't match. Type the event name exactly." };
     if (reason.trim().length < 5) return { ok: false, field: "reason", error: "Give a reason of at least 5 characters." };

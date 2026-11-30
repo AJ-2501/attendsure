@@ -111,7 +111,7 @@ export default async function ParticipantsPage({
               {items.length === 0 && <li className="py-10 text-center text-sm text-[#4b6362]">No registrations found.</li>}
               {items.map(({ reg, name, attStatus, timeIn, timeOut }) => (
                 <li key={reg.id}>
-                  <Link href={`/admin/participants/${reg.id}`} prefetch={true} className="flex items-center gap-3 px-4 py-3 active:bg-[#f3f7f6]">
+                  <Link href={`/admin/participants/${reg.id}`} className="flex items-center gap-3 px-4 py-3 active:bg-[#f3f7f6]">
                     <div className="flex-1 min-w-0">
                       <p className="font-semibold text-ink truncate">{name}</p>
                       <p className="text-xs text-[#4b6362]"><span className="font-mono">{reg.reference_code}</span> · {reg.section}</p>
@@ -150,7 +150,7 @@ export default async function ParticipantsPage({
                       <td className="text-xs text-[#4b6362] whitespace-nowrap">{timeOut}</td>
                       <td><span className={clsx("badge whitespace-nowrap", STATUS_CLASS[attStatus] ?? "badge-gray")}>{label(attStatus)}</span></td>
                       <td>
-                        <Link href={`/admin/participants/${reg.id}`} prefetch={true} className="text-brand-600 text-sm font-semibold hover:underline">View</Link>
+                        <Link href={`/admin/participants/${reg.id}`} className="text-brand-600 text-sm font-semibold hover:underline">View</Link>
                       </td>
                     </tr>
                   ))}

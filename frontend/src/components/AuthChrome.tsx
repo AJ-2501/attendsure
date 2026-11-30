@@ -31,7 +31,7 @@ export function AuthVisual() {
   const role = roleOf(usePathname());
   return (
     <div className="hero-aurora relative overflow-hidden flex flex-col items-center justify-center px-6 sm:px-10 lg:px-12 pt-[calc(1.5rem+env(safe-area-inset-top))] sm:pt-[calc(2.25rem+env(safe-area-inset-top))] pb-11 sm:pb-14 lg:py-14 lg:w-1/2 lg:flex-1 lg:min-h-dvh">
-      <Link href="/" className="inline-flex items-center gap-3 rounded-2xl focus-visible:outline-mint" aria-label="AttendSure home">
+      <Link href="/" prefetch={true} className="inline-flex items-center gap-3 rounded-2xl focus-visible:outline-mint" aria-label="AttendSure home">
         <Seal className="w-14 h-14 lg:w-16 lg:h-16 ring-2 ring-white/15" priority />
         <span className="text-[28px] lg:text-[34px] font-extrabold tracking-tight text-white">
           Attend<span className="text-gradient-seal">Sure</span>

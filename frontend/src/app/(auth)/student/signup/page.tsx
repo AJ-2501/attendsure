@@ -29,7 +29,7 @@ export default async function StudentSignupPage({ searchParams }: { searchParams
       <SignupForm key={error ?? "form"} event={event} initial={pending?.details ?? null} initialError={googleAuthError(error)} />
       <p className="text-[13px] text-center text-[#4b6362]">
         Already have an account?{" "}
-        <Link href={loginHref} className="inline-block py-3 -my-3 px-1 -mx-1 font-semibold text-brand-600 hover:text-brand-700 hover:underline underline-offset-2">Sign in</Link>
+        <Link href={loginHref} prefetch={true} className="inline-block py-3 -my-3 px-1 -mx-1 font-semibold text-brand-600 hover:text-brand-700 hover:underline underline-offset-2">Sign in</Link>
       </p>
     </AuthShell>
   );

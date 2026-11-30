@@ -55,7 +55,7 @@ export default async function EventsPage({ searchParams }: { searchParams: Promi
                     <span className={clsx("badge", STATUS_BADGE[status])}>{STATUS_LABEL[status]}</span>
                     {e.status === "draft" && <span className="badge badge-gray">Hidden from students</span>}
                   </div>
-                  <Link href={`/admin/events/${e.id}`} prefetch={true} className="font-bold text-ink leading-snug hover:text-brand-700 break-words">{e.name}</Link>
+                  <Link href={`/admin/events/${e.id}`} className="font-bold text-ink leading-snug hover:text-brand-700 break-words">{e.name}</Link>
                   <p className="text-[13px] text-[#4b6362]">{formatTimeRange(e.starts_at, e.ends_at, e.timezone)}</p>
                   <p className="text-[13px] text-[#4b6362] flex items-center gap-1.5 min-w-0">
                     <MapPin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" /> <span className="truncate">{e.venue}</span>
@@ -68,7 +68,7 @@ export default async function EventsPage({ searchParams }: { searchParams: Promi
                     </span>
                   </div>
                   <div className="flex items-center gap-2 mt-1.5">
-                    <Link href={`/admin/events/${e.id}`} prefetch={true} className="btn-secondary flex-1">
+                    <Link href={`/admin/events/${e.id}`} className="btn-secondary flex-1">
                       <Pencil className="w-4 h-4" aria-hidden="true" /> Edit
                     </Link>
                     {e.status === "published" && (

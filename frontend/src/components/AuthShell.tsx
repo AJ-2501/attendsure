@@ -33,7 +33,7 @@ export default function AuthShell({
         </div>
       </div>
       {children}
-      <Link href="/" className="self-center min-h-11 inline-flex items-center gap-1.5 text-sm font-semibold text-brand-600 hover:text-brand-700 active:scale-[0.98] transition-transform">
+      <Link href="/" prefetch={true} className="self-center min-h-11 inline-flex items-center gap-1.5 text-sm font-semibold text-brand-600 hover:text-brand-700 active:scale-[0.98] transition-transform">
         <ChevronLeft className="w-4 h-4" aria-hidden="true" /> Back to events
       </Link>
     </>
