@@ -40,7 +40,7 @@ export default async function StudentLoginPage({ searchParams }: { searchParams:
               </p>
             </div>
           </div>
-          <Link href={registerHref} className="btn-primary btn-lg w-full">
+          <Link href={registerHref} prefetch={true} className="btn-primary btn-lg w-full">
             Register now <ArrowRight className="w-[18px] h-[18px]" aria-hidden="true" />
           </Link>
         </section>
@@ -58,7 +58,7 @@ export default async function StudentLoginPage({ searchParams }: { searchParams:
             <span className="absolute -right-8 -top-8 w-28 h-28 rounded-full bg-mint/20 blur-2xl" aria-hidden="true" />
             <p className="relative font-bold text-ink">New here?</p>
             <p className="relative">Register for an event and create your account in one step. Your QR pass appears on your dashboard right away.</p>
-            <Link href={registerHref} className="btn-secondary relative w-full mt-1 border-brand-200 text-brand-700 hover:border-brand-400">Register</Link>
+            <Link href={registerHref} prefetch={true} className="btn-secondary relative w-full mt-1 border-brand-200 text-brand-700 hover:border-brand-400">Register</Link>
           </div>
         </>
       )}

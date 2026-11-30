@@ -185,7 +185,7 @@ function RegisterForm() {
           <div className="bg-brand-50 rounded-xl p-4 mb-6 font-mono text-lg font-semibold text-brand-700 tracking-widest">{result.referenceCode}</div>
           <div className="flex flex-col gap-3">
             <a href={result.participantPath} className="btn-primary btn-lg w-full">Open my QR pass</a>
-            <Link href="/student/login" className="btn-secondary btn-lg w-full">Sign in to my dashboard</Link>
+            <Link href="/student/login" prefetch={true} className="btn-secondary btn-lg w-full">Sign in to my dashboard</Link>
           </div>
         </div>
       </div>
@@ -198,7 +198,7 @@ function RegisterForm() {
     <div className="min-h-dvh">
       <header className="sticky top-0 z-20 bg-white border-b border-[#dce7e5] pt-[env(safe-area-inset-top)]">
         <div className="max-w-lg mx-auto h-14 px-2 flex items-center gap-1">
-          <Link href="/" aria-label="Back to events" className="btn-ghost w-11 h-11 p-0">
+          <Link href="/" prefetch={true} aria-label="Back to events" className="btn-ghost w-11 h-11 p-0">
             <ChevronLeft className="w-[22px] h-[22px]" aria-hidden="true" />
           </Link>
           <h1 className="text-[17px] font-bold text-ink">Event registration</h1>

@@ -72,20 +72,18 @@ export default async function AdminDashboard({ searchParams }: { searchParams: P
           { href: primary ? `/admin/participants?event=${primary.id}` : "/admin/participants", icon: Users, label: "Attendance" },
           { href: "/admin/events/new", icon: Plus, label: "New event" },
           ...(primary ? [{ href: `/api/reports/export?eventId=${primary.id}`, icon: Download, label: "Export CSV" }] : []),
-        ].map(({ href, icon: Icon, label, primary: isPrimary }) => (
-          <Link
-            key={label}
-            href={href}
-            prefetch={href.startsWith("/api") ? false : true}
-            className={clsx(
-              "min-h-[4.5rem] rounded-2xl p-3 flex flex-col justify-between gap-2 font-semibold text-sm transition-colors",
-              isPrimary ? "bg-brand-600 text-white hover:bg-brand-700 shadow-[0_8px_20px_rgb(15_118_110/0.3)]" : "card text-ink hover:border-brand-300",
-            )}
-          >
-            <Icon className="w-5 h-5" aria-hidden="true" />
-            {label}
-          </Link>
-        ))}
+        ].map(({ href, icon: Icon, label, primary: isPrimary }) => {
+          const className = clsx(
+            "min-h-[4.5rem] rounded-2xl p-3 flex flex-col justify-between gap-2 font-semibold text-sm transition-colors",
+            isPrimary ? "bg-brand-600 text-white hover:bg-brand-700 shadow-[0_8px_20px_rgb(15_118_110/0.3)]" : "card text-ink hover:border-brand-300",
+          );
+          const content = <><Icon className="w-5 h-5" aria-hidden="true" />{label}</>;
+          // A file download is a plain link: <Link> would first try a client navigation, get CSV back,
+          // then reload the URL, building (and auditing) the export twice.
+          return href.startsWith("/api")
+            ? <a key={label} href={href} download className={className}>{content}</a>
+            : <Link key={label} href={href} prefetch={true} className={className}>{content}</Link>;
+        })}
       </nav>
 
       {primary && (
@@ -147,7 +145,7 @@ export default async function AdminDashboard({ searchParams }: { searchParams: P
             const status = effectiveStatus(e, now);
             return (
               <li key={e.id}>
-                <Link href={`/admin/events/${e.id}`} prefetch={true} className="flex items-center gap-3 px-4 py-3 min-h-16 active:bg-[#f3f7f6]">
+                <Link href={`/admin/events/${e.id}`} className="flex items-center gap-3 px-4 py-3 min-h-16 active:bg-[#f3f7f6]">
                   <div className="flex-1 min-w-0">
                     <p className="font-semibold text-ink truncate">{e.name}</p>
                     <p className="text-xs text-[#4b6362]">{formatInZone(e.starts_at, e.timezone, { dateStyle: "medium" })} · {e.venue}</p>
@@ -189,7 +187,7 @@ export default async function AdminDashboard({ searchParams }: { searchParams: P
                       </td>
                       <td className="text-[#4b6362]">{e.capacity.toLocaleString()}</td>
                       <td>
-                        <Link href={`/admin/events/${e.id}`} prefetch={true} className="text-brand-600 text-sm font-semibold hover:underline">Manage</Link>
+                        <Link href={`/admin/events/${e.id}`} className="text-brand-600 text-sm font-semibold hover:underline">Manage</Link>
                       </td>
                     </tr>
                   );

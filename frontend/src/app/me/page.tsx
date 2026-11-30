@@ -150,7 +150,7 @@ function RecordCard({
     <article className={clsx("card p-4 flex flex-col gap-3", highlight && "ring-2 ring-brand-400")}>
       <div className="min-w-0">
         <h3 className="font-bold text-ink leading-snug">
-          <Link href={`/events/${r.event.id}`} className="hover:text-brand-700">{r.event.name}</Link>
+          <Link href={`/events/${r.event.id}`} prefetch={true} className="hover:text-brand-700">{r.event.name}</Link>
         </h3>
         <p className="mt-0.5 text-[13px] text-[#4b6362] flex items-center gap-1.5">
           <CalendarDays className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -213,7 +213,7 @@ export default async function StudentDashboardPage({
       <AutoRefresh fast={showingQr} />
       <header className="bg-ink text-white pt-[env(safe-area-inset-top)]">
         <div className="max-w-3xl mx-auto px-4 h-16 flex items-center justify-between">
-          <Link href="/" aria-label="AttendSure home"><Logo size="sm" tone="dark" /></Link>
+          <Link href="/" prefetch={true} aria-label="AttendSure home"><Logo size="sm" tone="dark" /></Link>
           <div className="flex items-center">
             <RefreshButton />
             <SignOutButton />
@@ -328,7 +328,7 @@ export default async function StudentDashboardPage({
               <article key={e.id} className="card p-4 flex flex-col sm:flex-row sm:items-center gap-3">
                 <div className="flex-1 min-w-0">
                   <h3 className="font-bold text-ink leading-snug">
-                    <Link href={`/events/${e.id}`} className="hover:text-brand-700">{e.name}</Link>
+                    <Link href={`/events/${e.id}`} prefetch={true} className="hover:text-brand-700">{e.name}</Link>
                   </h3>
                   <p className="mt-0.5 text-[13px] text-[#4b6362] flex items-center gap-1.5">
                     <CalendarDays className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />

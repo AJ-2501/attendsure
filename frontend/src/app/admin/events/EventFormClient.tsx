@@ -175,8 +175,8 @@ export default function EventFormClient({ defaultValues, onSubmit, submitLabel, 
         // Saved in place: the saved values become the new baseline, so "unsaved" clears.
         reset(raw);
         setJustSaved(true);
-        router.replace(editUrl, { scroll: false }); // refresh the page header; drop any stale ?saved=1
-        router.refresh();
+        // The action's revalidatePath already re-rendered this page (header included); just drop any stale ?saved=1.
+        router.replace(editUrl, { scroll: false });
         return;
       }
       const fieldEntries = Object.entries(result.fields ?? {});
