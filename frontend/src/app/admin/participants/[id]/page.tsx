@@ -31,7 +31,7 @@ export default async function ParticipantDetailPage({ params }: Props) {
   const db = createAdminClient();
   const [{ data: row }, { data: att }, credentials] = await Promise.all([
     db.from("registrations").select("*, events(*)").eq("id", id).maybeSingle<RegistrationRow & { events: EventRow | null }>(),
-    db.from("attendance_records").select("*").eq("registration_id", id).maybeSingle<AttendanceRow>(),
+    db.from("attendance_records").select("time_in_at, time_out_at, status").eq("registration_id", id).maybeSingle<Pick<AttendanceRow, "time_in_at" | "time_out_at" | "status">>(),
     getCredentialStatus(id),
   ]);
   if (!row) notFound();
@@ -56,9 +56,7 @@ export default async function ParticipantDetailPage({ params }: Props) {
     ["Department", reg.department ?? "—"],
     ["Registered", formatInZone(reg.registered_at, tz)],
     ["Time In", formatInZone(att?.time_in_at, tz)],
-    ["Time In Ref", att?.time_in_ref ?? "—"],
     ["Time Out", formatInZone(att?.time_out_at, tz)],
-    ["Time Out Ref", att?.time_out_ref ?? "—"],
   ];
   if (reg.cancelled_reason) rows.push(["Cancellation Reason", reg.cancelled_reason]);
 

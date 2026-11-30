@@ -8,7 +8,7 @@ const AttendanceBarChart = dynamic(() => import("./AttendanceBarChart"), {
   loading: () => <div className="h-[220px]" aria-hidden="true" />,
 });
 
-interface Props { sectionData: Row[]; deptData: Row[]; yearData: Row[]; }
+interface Props { sectionData: Row[]; yearData: Row[]; }
 
 function AttendanceBar({ data, title }: { data: Row[]; title: string }) {
   if (!data.length) return null;
@@ -20,11 +20,10 @@ function AttendanceBar({ data, title }: { data: Row[]; title: string }) {
   );
 }
 
-export default function ReportsCharts({ sectionData, deptData, yearData }: Props) {
+export default function ReportsCharts({ sectionData, yearData }: Props) {
   return (
     <div className="space-y-6">
       <AttendanceBar data={sectionData} title="By Section" />
-      <AttendanceBar data={deptData} title="By Department" />
       <AttendanceBar data={yearData} title="By Year Level" />
     </div>
   );

@@ -10,7 +10,7 @@ export const metadata: Metadata = { title: "Reports" };
 
 export default async function ReportsPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const loadReport = (id: string) =>
-    Promise.all([getEventStats(id), getSectionBreakdown(id, "section"), getSectionBreakdown(id, "department"), getSectionBreakdown(id, "year_level")]);
+    Promise.all([getEventStats(id), getSectionBreakdown(id, "section"), getSectionBreakdown(id, "year_level")]);
   // Auth, the event list and (with ?event=) that event's report all load in one parallel batch.
   const [, sp, { events }, early] = await Promise.all([
     requirePagePermission("reports.view"),
@@ -21,7 +21,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
   const eventId = sp.event ?? events[0]?.id ?? "";
   const activeEvent = events.find((e) => e.id === eventId);
 
-  const [stats, sectionBreakdown, deptBreakdown, yearBreakdown] = early ?? (eventId ? await loadReport(eventId) : [null, [], [], []]);
+  const [stats, sectionBreakdown, yearBreakdown] = early ?? (eventId ? await loadReport(eventId) : [null, [], []]);
 
   return (
     <div className="space-y-5 sm:space-y-8 animate-fade-up">
@@ -58,7 +58,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
           </div>
 
           {/* Charts */}
-          <ReportsCharts sectionData={sectionBreakdown} deptData={deptBreakdown} yearData={yearBreakdown} />
+          <ReportsCharts sectionData={sectionBreakdown} yearData={yearBreakdown} />
         </>
       )}
 
