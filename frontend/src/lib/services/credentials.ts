@@ -3,8 +3,8 @@ import { createAdminClient } from "@/lib/supabase/server";
 import { deriveQrToken, newQrCredential } from "@/lib/crypto/tokens";
 import type { CredentialRow } from "@/lib/types";
 
-/** Issue time-out QR (self-service — participant must have access token). */
-export async function selfIssueTimeOut(registrationId: string): Promise<{
+/** Issue a short-lived time-in or time-out QR (self-service — caller must have verified ownership). */
+export async function selfIssueCredential(registrationId: string, action: "time_in" | "time_out"): Promise<{
   ok: boolean;
   code: string;
   token?: string;
@@ -15,7 +15,7 @@ export async function selfIssueTimeOut(registrationId: string): Promise<{
   const cred = newQrCredential();
   const { data, error } = await db.rpc("issue_credential", {
     p_registration_id: registrationId,
-    p_action: "time_out",
+    p_action: action,
     p_cred_id: cred.id,
     p_token_hash: cred.tokenHash,
     p_issued_by: null,

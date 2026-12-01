@@ -33,7 +33,7 @@ const LABELS: Record<string, string> = {
   name: "Event name", description: "Description", venue: "Venue", organizer: "Organizer", timezone: "Time zone",
   startsAt: "Event start", endsAt: "Event end", registrationOpensAt: "Registration opens", registrationClosesAt: "Registration closes",
   timeInOpensAt: "Time-in opens", timeInClosesAt: "Time-in closes", timeOutOpensAt: "Time-out opens", timeOutClosesAt: "Time-out closes",
-  timeOutQrTtlMinutes: "Time-out QR validity", capacity: "Capacity", allowTimeIn: "Attendance actions",
+  timeInQrTtlMinutes: "Time-in QR validity", timeOutQrTtlMinutes: "Time-out QR validity", capacity: "Capacity", allowTimeIn: "Attendance actions",
   studentIdHint: "Student ID hint", status: "Status",
 };
 
@@ -125,6 +125,7 @@ export default function EventFormClient({ defaultValues, onSubmit, submitLabel, 
     defaultValues: {
       status: "draft",
       timezone: "Asia/Manila",
+      timeInQrTtlMinutes: 15,
       timeOutQrTtlMinutes: 15,
       capacity: 500,
       allowTimeIn: true,
@@ -232,14 +233,14 @@ export default function EventFormClient({ defaultValues, onSubmit, submitLabel, 
 
       <Section title="Event details">
         <F id="name" label="Event name" required error={errors.name?.message}>
-          <input id="name" {...register("name")} {...aria("name")} maxLength={160} className="input" placeholder="Basic Life Support Refresher" />
+          <input id="name" {...register("name")} {...aria("name")} maxLength={160} className="input" />
         </F>
         <F id="description" label="Description" error={errors.description?.message} hint="Shown on the public event page.">
           <textarea id="description" {...register("description")} {...aria("description", true)} maxLength={4000} rows={3} className="input min-h-24 resize-y" placeholder="What students should know or bring…" />
         </F>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <F id="venue" label="Venue" required error={errors.venue?.message}>
-            <input id="venue" {...register("venue")} {...aria("venue")} maxLength={200} className="input" placeholder="Skills Lab 2, CON Building" />
+            <input id="venue" {...register("venue")} {...aria("venue")} maxLength={200} className="input" placeholder="STASCY, Gymnasium, Auditorium, ..." />
           </F>
           <F id="organizer" label="Organizer" error={errors.organizer?.message}>
             <input id="organizer" {...register("organizer")} {...aria("organizer")} maxLength={160} className="input" placeholder="College of Nursing and Pharmacy" />
@@ -252,7 +253,8 @@ export default function EventFormClient({ defaultValues, onSubmit, submitLabel, 
               <select id="status" {...register("status")} {...aria("status", true)} className="input appearance-none pr-9">
                 <option value="draft">Draft</option>
                 <option value="published">Published</option>
-                <option value="cancelled">Cancelled</option>
+                {/* Only shown for events that were cancelled before, so editing them doesn't silently change status. */}
+                {defaultValues?.status === "cancelled" && <option value="cancelled">Cancelled</option>}
               </select>
               <ChevronDown className="w-4 h-4 absolute right-3 top-1/2 -translate-y-1/2 text-[#4b6362] pointer-events-none" aria-hidden="true" />
             </div>
@@ -269,22 +271,22 @@ export default function EventFormClient({ defaultValues, onSubmit, submitLabel, 
             <ChevronDown className="w-4 h-4 absolute right-3 top-1/2 -translate-y-1/2 text-[#4b6362] pointer-events-none" aria-hidden="true" />
           </div>
         </F>
-        <fieldset className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <fieldset className="min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-4">
           <legend className="sr-only">Event</legend>
           {dt("startsAt", "Event starts")}
           {dt("endsAt", "Event ends")}
         </fieldset>
-        <fieldset className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-[#eef4f3]">
+        <fieldset className="min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-[#eef4f3]">
           <legend className="sr-only">Registration window</legend>
           {dt("registrationOpensAt", "Registration opens")}
           {dt("registrationClosesAt", "Registration closes")}
         </fieldset>
-        <fieldset className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-[#eef4f3]">
+        <fieldset className="min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-[#eef4f3]">
           <legend className="sr-only">Time-in window</legend>
           {dt("timeInOpensAt", "Time-in opens")}
           {dt("timeInClosesAt", "Time-in closes")}
         </fieldset>
-        <fieldset className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-[#eef4f3]">
+        <fieldset className="min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-[#eef4f3]">
           <legend className="sr-only">Time-out window</legend>
           {dt("timeOutOpensAt", "Time-out opens", false, "Optional. Defaults to the event start.")}
           {dt("timeOutClosesAt", "Time-out closes", false, "Optional. Defaults to 2 hours after the event ends.")}
@@ -302,9 +304,14 @@ export default function EventFormClient({ defaultValues, onSubmit, submitLabel, 
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" /> {errors.allowTimeIn.message}
           </p>
         )}
-        <F id="timeOutQrTtlMinutes" label="Time-out QR valid for (minutes)" required error={errors.timeOutQrTtlMinutes?.message} className="sm:max-w-xs">
-          <input id="timeOutQrTtlMinutes" type="number" inputMode="numeric" min={1} max={1440} {...register("timeOutQrTtlMinutes")} {...aria("timeOutQrTtlMinutes")} className="input" />
-        </F>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <F id="timeInQrTtlMinutes" label="Time-in QR valid for (minutes)" required error={errors.timeInQrTtlMinutes?.message}>
+            <input id="timeInQrTtlMinutes" type="number" inputMode="numeric" min={1} max={1440} {...register("timeInQrTtlMinutes")} {...aria("timeInQrTtlMinutes")} className="input" />
+          </F>
+          <F id="timeOutQrTtlMinutes" label="Time-out QR valid for (minutes)" required error={errors.timeOutQrTtlMinutes?.message}>
+            <input id="timeOutQrTtlMinutes" type="number" inputMode="numeric" min={1} max={1440} {...register("timeOutQrTtlMinutes")} {...aria("timeOutQrTtlMinutes")} className="input" />
+          </F>
+        </div>
       </Section>
 
       <Section title="Registration form" description="What students must enter when registering.">

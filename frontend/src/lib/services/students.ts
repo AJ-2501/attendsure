@@ -7,7 +7,7 @@ import { normalizeStudentId, studentDetailsSchema, type StudentDetails } from "@
 import { registerParticipant } from "@/lib/services/registrations";
 import { listPublishedEvents } from "@/lib/services/events";
 import { effectiveStatus, registrationPhase, timeOutWindow } from "@/lib/time";
-import { selfIssueTimeOut } from "@/lib/services/credentials";
+import { selfIssueCredential } from "@/lib/services/credentials";
 import { log } from "@/lib/logger";
 import type { AttendanceRow, CredentialRow, EventRow, RegistrationRow } from "@/lib/types";
 
@@ -70,10 +70,10 @@ export interface StudentEventRecord {
   referenceCode: string;
   registrationStatus: RegistrationRow["registration_status"];
   section: string;
-  event: Pick<EventRow, "id" | "name" | "venue" | "timezone" | "starts_at" | "ends_at" | "allow_time_in" | "allow_time_out" | "require_time_out" | "time_in_opens_at" | "time_in_closes_at" | "time_out_opens_at" | "time_out_closes_at" | "time_out_qr_ttl_seconds">;
+  event: Pick<EventRow, "id" | "name" | "venue" | "timezone" | "starts_at" | "ends_at" | "allow_time_in" | "allow_time_out" | "require_time_out" | "time_in_opens_at" | "time_in_closes_at" | "time_out_opens_at" | "time_out_closes_at" | "time_in_qr_ttl_seconds" | "time_out_qr_ttl_seconds">;
   attendance: Pick<AttendanceRow, "time_in_at" | "time_out_at" | "time_in_ref" | "time_out_ref" | "status"> | null;
   /** QR payloads — only ever sent to the signed-in owner. */
-  timeInToken: string | null;
+  timeIn: { token: string; expiresAt: string } | null;
   timeOut: { token: string; expiresAt: string } | null;
   timeOutWindow: { opens: string; closes: string };
 }
@@ -101,7 +101,7 @@ export async function getStudentDashboard(profileId: string): Promise<StudentDas
     .from("registrations")
     .select(
       "id, reference_code, registration_status, section, participant_name_encrypted, student_id_encrypted, registered_at, " +
-        "events(id, name, venue, timezone, starts_at, ends_at, allow_time_in, allow_time_out, require_time_out, time_in_opens_at, time_in_closes_at, time_out_opens_at, time_out_closes_at, time_out_qr_ttl_seconds), " +
+        "events(id, name, venue, timezone, starts_at, ends_at, allow_time_in, allow_time_out, require_time_out, time_in_opens_at, time_in_closes_at, time_out_opens_at, time_out_closes_at, time_in_qr_ttl_seconds, time_out_qr_ttl_seconds), " +
         "attendance_records(time_in_at, time_out_at, time_in_ref, time_out_ref, status), " +
         // Credentials embedded in the same request (one round trip instead of two).
         "qr_credentials(id, action, expires_at, created_at, used_at, revoked_at)",
@@ -129,8 +129,9 @@ export async function getStudentDashboard(profileId: string): Promise<StudentDas
       const mine = (r.qr_credentials ?? [])
         .filter((c) => !c.used_at && !c.revoked_at)
         .sort((a, b) => b.created_at.localeCompare(a.created_at));
-      const tin = mine.find((c) => c.action === "time_in");
-      const tout = mine.find((c) => c.action === "time_out" && c.expires_at && Date.parse(c.expires_at) > now);
+      const live = (c: CredJoin) => c.expires_at !== null && Date.parse(c.expires_at) > now;
+      const tin = mine.find((c) => c.action === "time_in" && live(c));
+      const tout = mine.find((c) => c.action === "time_out" && live(c));
       return {
         registrationId: r.id,
         referenceCode: r.reference_code,
@@ -138,7 +139,7 @@ export async function getStudentDashboard(profileId: string): Promise<StudentDas
         section: r.section,
         event: ev,
         attendance: att,
-        timeInToken: active && ev.allow_time_in && !att?.time_in_at && tin ? deriveQrToken(tin.id) : null,
+        timeIn: active && ev.allow_time_in && !att?.time_in_at && tin ? { token: deriveQrToken(tin.id), expiresAt: tin.expires_at! } : null,
         timeOut: active && att?.time_in_at && !att.time_out_at && tout ? { token: deriveQrToken(tout.id), expiresAt: tout.expires_at! } : null,
         timeOutWindow: timeOutWindow(ev),
       };
@@ -158,10 +159,10 @@ async function ownsRegistration(profileId: string, registrationId: string) {
   return Boolean(data);
 }
 
-/** Student requests a time-out QR for one of their own registrations. */
-export async function issueTimeOutPass(profileId: string, registrationId: string) {
+/** Student requests a short-lived time-in or time-out QR for one of their own registrations. */
+export async function issueAttendancePass(profileId: string, registrationId: string, action: "time_in" | "time_out") {
   if (!(await ownsRegistration(profileId, registrationId))) return { ok: false as const, code: "NOT_REGISTERED" };
-  return selfIssueTimeOut(registrationId);
+  return selfIssueCredential(registrationId, action);
 }
 
 /**

@@ -7,7 +7,7 @@ import { getStudentDashboard, getStudentProfile, listOpenEventsForStudent, type 
 import { formatInZone, formatTimeRange } from "@/lib/time";
 import { Logo } from "@/components/Brand";
 import SiteFooter from "@/components/SiteFooter";
-import { AutoRefresh, ClaimForm, GetQrButton, OpenPassButton, ProfileForm, QrImage, RefreshButton, SignOutButton, TimeOutPass } from "./StudentControls";
+import { AttendancePass, AutoRefresh, ClaimForm, GetQrButton, OpenPassButton, ProfileForm, RefreshButton, SignOutButton } from "./StudentControls";
 import { openPass, quickRegisterAction } from "./actions";
 
 export const metadata: Metadata = { title: "My attendance", robots: { index: false } };
@@ -78,22 +78,27 @@ function PassPanel({
     return (
       <div className="rounded-2xl bg-[#f3f7f6] p-4 flex flex-col items-center gap-3 text-center">
         <p className="font-bold text-ink flex items-center gap-2"><LogIn className="w-4 h-4 text-brand-600" aria-hidden="true" /> Time-in pass</p>
-        {r.timeInToken ? (
-          <QrImage
-            token={r.timeInToken}
-            label="Time in"
-            eventName={r.event.name}
-            attendeeName={attendeeName}
-            maskedStudentId={maskedStudentId}
-            section={r.section}
-            referenceCode={r.referenceCode}
-          />
+        {now < opens ? (
+          <p className="text-sm font-semibold text-[#8a4b06]">Time-in opens {fmt(r.event.time_in_opens_at)}. Come back then to get your QR.</p>
         ) : (
-          <p className="text-sm text-[#4b6362]">Your time-in pass isn&apos;t available. Ask the event staff to reissue it.</p>
+          <>
+            <div className="w-full">
+              <AttendancePass
+                registrationId={r.registrationId}
+                action="time_in"
+                initial={r.timeIn}
+                eventName={r.event.name}
+                attendeeName={attendeeName}
+                maskedStudentId={maskedStudentId}
+                section={r.section}
+                referenceCode={r.referenceCode}
+              />
+            </div>
+            <p className="text-xs text-[#4b6362]">
+              Generate it at the door. Valid for {Math.round(r.event.time_in_qr_ttl_seconds / 60)} minutes · time-in closes {fmt(r.event.time_in_closes_at)}.
+            </p>
+          </>
         )}
-        <p className={clsx("text-sm", now < opens ? "font-semibold text-[#8a4b06]" : "text-[#23403f]")}>
-          {now < opens ? `Scanning opens ${fmt(r.event.time_in_opens_at)}` : `Show this to staff at the door · until ${fmt(r.event.time_in_closes_at)}`}
-        </p>
       </div>
     );
   }
@@ -110,8 +115,9 @@ function PassPanel({
         ) : (
           <>
             <div className="w-full">
-              <TimeOutPass
+              <AttendancePass
                 registrationId={r.registrationId}
+                action="time_out"
                 initial={r.timeOut}
                 eventName={r.event.name}
                 attendeeName={attendeeName}
@@ -120,7 +126,9 @@ function PassPanel({
                 referenceCode={r.referenceCode}
               />
             </div>
-            <p className="text-xs text-[#4b6362]">Generate it when you&apos;re ready to leave. Time-out closes {fmt(r.timeOutWindow.closes)}.</p>
+            <p className="text-xs text-[#4b6362]">
+              Generate it when you&apos;re ready to leave. Valid for {Math.round(r.event.time_out_qr_ttl_seconds / 60)} minutes · time-out closes {fmt(r.timeOutWindow.closes)}.
+            </p>
           </>
         )}
       </div>
@@ -206,7 +214,7 @@ export default async function StudentDashboardPage({
     .filter((r) => now < Date.parse(r.event.ends_at) + 2 * 3600_000 && r.registrationStatus === "registered")
     .sort((a, b) => a.event.starts_at.localeCompare(b.event.starts_at));
   const past = data.records.filter((r) => !current.includes(r));
-  const showingQr = current.some((r) => r.timeInToken || r.timeOut || (r.attendance?.time_in_at && !r.attendance.time_out_at));
+  const showingQr = current.some((r) => r.timeIn || r.timeOut || (r.attendance?.time_in_at && !r.attendance.time_out_at));
 
   return (
     <div className="min-h-dvh flex flex-col">
