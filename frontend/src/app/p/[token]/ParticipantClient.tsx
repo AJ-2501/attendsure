@@ -35,7 +35,10 @@ interface ParticipantData {
     timezone: string;
     allow_time_in: boolean;
     allow_time_out: boolean;
+    time_in_qr_ttl_seconds: number;
     time_out_qr_ttl_seconds: number;
+    time_in_opens_at: string;
+    time_in_closes_at: string;
     time_out_opens_at: string | null;
     time_out_closes_at: string | null;
   };
@@ -47,7 +50,36 @@ interface ParticipantData {
     status: "absent" | "checked_in" | "completed";
   };
   credentials: CredentialInfo[];
-  timeInToken: string | null;
+  timeIn: IssuedPass | null;
+}
+
+interface IssuedPass {
+  token: string;
+  expiresAt: string;
+}
+
+/** Generates short-lived time-in / time-out QR tokens on demand for this pass. */
+function usePassIssuer(accessToken: string, action: "time_in" | "time_out", initial: IssuedPass | null) {
+  const [pass, setPass] = useState(initial);
+  const [issuing, setIssuing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const issue = useCallback(async () => {
+    setIssuing(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/participant/pass-qr?accessToken=${encodeURIComponent(accessToken)}&action=${action}`);
+      const json = await res.json();
+      if (json.ok) setPass({ token: json.data.token, expiresAt: json.data.expiresAt });
+      else setError(json.error?.message ?? "Could not issue QR code.");
+    } catch {
+      setError("Could not issue QR code. Check your connection and try again.");
+    } finally {
+      setIssuing(false);
+    }
+  }, [accessToken, action]);
+
+  return { pass, issuing, error, issue };
 }
 
 interface QrDisplayProps {
@@ -61,6 +93,8 @@ interface QrDisplayProps {
   maskedStudentId: string;
   section: string;
   referenceCode: string;
+  onRegenerate?: () => void;
+  regenerating?: boolean;
 }
 
 function QrDisplay({
@@ -74,6 +108,8 @@ function QrDisplay({
   maskedStudentId,
   section,
   referenceCode,
+  onRegenerate,
+  regenerating = false,
 }: QrDisplayProps) {
   const [dataUrl, setDataUrl] = useState<string | null>(null);
   const [expired, setExpired] = useState(false);
@@ -147,41 +183,29 @@ function QrDisplay({
           {expired ? "Expired — please generate a new one" : `Expires: ${new Date(expiresAt).toLocaleTimeString()}`}
         </p>
       )}
+      {expired && onRegenerate && (
+        <button onClick={onRegenerate} disabled={regenerating} className="btn-primary btn-lg w-full">
+          {regenerating ? <><Loader2 className="w-4 h-4 animate-spin" /> Generating…</> : <><QrCode className="w-4 h-4" /> Generate a new {label.toLowerCase()} QR</>}
+        </button>
+      )}
     </div>
   );
 }
 
 export default function ParticipantClient({ data, accessToken, back }: { data: ParticipantData; accessToken: string; back: { href: string; label: string } }) {
-  const [timeOutToken, setTimeOutToken] = useState<string | null>(null);
-  const [timeOutExpiry, setTimeOutExpiry] = useState<string | null>(null);
-  const [issuingTimeOut, setIssuingTimeOut] = useState(false);
-  const [timeOutError, setTimeOutError] = useState<string | null>(null);
+  const timeIn = usePassIssuer(accessToken, "time_in", data.timeIn);
+  const timeOut = usePassIssuer(accessToken, "time_out", null);
 
   useEffect(() => {
     preloadQrLibrary();
   }, []);
 
-  const issueTimeOut = useCallback(async () => {
-    setIssuingTimeOut(true);
-    setTimeOutError(null);
-    try {
-      const res = await fetch(`/api/participant/timeout-qr?accessToken=${encodeURIComponent(accessToken)}`);
-      const json = await res.json();
-      if (json.ok) {
-        setTimeOutToken(json.data.token);
-        setTimeOutExpiry(json.data.expiresAt);
-      } else {
-        setTimeOutError(json.error?.message ?? "Could not issue QR code.");
-      }
-    } finally {
-      setIssuingTimeOut(false);
-    }
-  }, [accessToken]);
-
   const att = data.attendance;
   const ev = data.event;
   const timeOutWindow_ = timeOutWindow({ starts_at: ev.starts_at, ends_at: ev.ends_at, time_out_opens_at: ev.time_out_opens_at, time_out_closes_at: ev.time_out_closes_at });
   const now = new Date();
+  const timeInNotOpen = now < new Date(ev.time_in_opens_at);
+  const canGetTimeIn = ev.allow_time_in && att.timeInAt === null && !timeInNotOpen && now < new Date(ev.time_in_closes_at);
   const canGetTimeOut =
     ev.allow_time_out &&
     att.timeInAt !== null &&
@@ -221,19 +245,42 @@ export default function ParticipantClient({ data, accessToken, back }: { data: P
           <div className="space-y-4">
 
             {/* Time In QR */}
-            {ev.allow_time_in && !att.timeInAt && data.timeInToken && (
-              <QrDisplay
-                label="Time In"
-                token={data.timeInToken}
-                expiresAt={null}
-                icon={<LogIn className="w-4 h-4" />}
-                color="blue"
-                eventName={ev.name}
-                attendeeName={data.fullName}
-                maskedStudentId={data.maskedStudentId}
-                section={data.section}
-                referenceCode={data.referenceCode}
-              />
+            {ev.allow_time_in && !att.timeInAt && (
+              <>
+                {timeIn.pass ? (
+                  <QrDisplay
+                    label="Time In"
+                    token={timeIn.pass.token}
+                    expiresAt={timeIn.pass.expiresAt}
+                    icon={<LogIn className="w-4 h-4" />}
+                    color="blue"
+                    eventName={ev.name}
+                    attendeeName={data.fullName}
+                    maskedStudentId={data.maskedStudentId}
+                    section={data.section}
+                    referenceCode={data.referenceCode}
+                    onRegenerate={canGetTimeIn ? timeIn.issue : undefined}
+                    regenerating={timeIn.issuing}
+                  />
+                ) : (
+                  <div className="card p-5 flex flex-col items-center gap-3">
+                    <LogIn className="w-8 h-8 text-brand-300" />
+                    <p className="text-sm text-slate-500 text-center">
+                      {canGetTimeIn
+                        ? `Your time-in QR will be valid for ${Math.round(ev.time_in_qr_ttl_seconds / 60)} minutes.`
+                        : timeInNotOpen
+                        ? `Time-in opens ${formatInZone(ev.time_in_opens_at, ev.timezone)}.`
+                        : "The time-in scanning window has closed."}
+                    </p>
+                    {canGetTimeIn && (
+                      <button onClick={timeIn.issue} disabled={timeIn.issuing} className="btn-primary btn-lg w-full">
+                        {timeIn.issuing ? <><Loader2 className="w-4 h-4 animate-spin" /> Generating…</> : <><QrCode className="w-4 h-4" /> Get Time-In QR</>}
+                      </button>
+                    )}
+                  </div>
+                )}
+                {timeIn.error && <p className="text-xs text-danger-600 text-center">{timeIn.error}</p>}
+              </>
             )}
             {att.timeInAt && (
               <div className="card p-4 border border-success-500/20 bg-success-50 flex items-center gap-3">
@@ -248,11 +295,11 @@ export default function ParticipantClient({ data, accessToken, back }: { data: P
             {/* Time Out QR */}
             {ev.allow_time_out && !att.timeOutAt && (
               <>
-                {timeOutToken ? (
+                {timeOut.pass ? (
                   <QrDisplay
                     label="Time Out"
-                    token={timeOutToken}
-                    expiresAt={timeOutExpiry}
+                    token={timeOut.pass.token}
+                    expiresAt={timeOut.pass.expiresAt}
                     icon={<LogOut className="w-4 h-4" />}
                     color="green"
                     eventName={ev.name}
@@ -260,6 +307,8 @@ export default function ParticipantClient({ data, accessToken, back }: { data: P
                     maskedStudentId={data.maskedStudentId}
                     section={data.section}
                     referenceCode={data.referenceCode}
+                    onRegenerate={canGetTimeOut ? timeOut.issue : undefined}
+                    regenerating={timeOut.issuing}
                   />
                 ) : (
                   <div className="card p-5 flex flex-col items-center gap-3">
@@ -272,11 +321,11 @@ export default function ParticipantClient({ data, accessToken, back }: { data: P
                         : "Time-out scanning window is not yet open."}
                     </p>
                     {canGetTimeOut && (
-                      <button onClick={issueTimeOut} disabled={issuingTimeOut} className="btn-primary btn-lg w-full">
-                        {issuingTimeOut ? <><Loader2 className="w-4 h-4 animate-spin" /> Generating…</> : <><QrCode className="w-4 h-4" /> Get Time-Out QR</>}
+                      <button onClick={timeOut.issue} disabled={timeOut.issuing} className="btn-primary btn-lg w-full">
+                        {timeOut.issuing ? <><Loader2 className="w-4 h-4 animate-spin" /> Generating…</> : <><QrCode className="w-4 h-4" /> Get Time-Out QR</>}
                       </button>
                     )}
-                    {timeOutError && <p className="text-xs text-danger-600">{timeOutError}</p>}
+                    {timeOut.error && <p className="text-xs text-danger-600">{timeOut.error}</p>}
                   </div>
                 )}
               </>

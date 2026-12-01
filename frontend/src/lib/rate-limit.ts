@@ -12,7 +12,7 @@ export const RATE_LIMITS = {
   studentSignup: { windowSeconds: 900, max: 5 }, // per IP (guards reference-code guessing)
   studentPass: { windowSeconds: 300, max: 10 }, // per student account
   participantView: { windowSeconds: 60, max: 60 }, // per IP
-  timeOutIssue: { windowSeconds: 60, max: 6 }, // per registration
+  passIssue: { windowSeconds: 60, max: 6 }, // time-in/out QR generation, per registration or student
   scan: { windowSeconds: 60, max: 120 }, // per staff member
   lookup: { windowSeconds: 60, max: 30 }, // per staff member
   decrypt: { windowSeconds: 60, max: 10 }, // per staff member (bulk requests of up to 500 values)

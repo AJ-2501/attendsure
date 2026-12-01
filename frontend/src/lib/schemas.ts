@@ -231,6 +231,11 @@ export const eventSchema = z
     timeInClosesAt: dt,
     timeOutOpensAt: dt.nullable().default(null),
     timeOutClosesAt: dt.nullable().default(null),
+    timeInQrTtlMinutes: z.coerce
+      .number({ message: "Enter a number of minutes" })
+      .int("Use a whole number")
+      .min(1, "Must be at least 1 minute")
+      .max(1440, "Must be at most 1440 minutes (24 hours)"),
     timeOutQrTtlMinutes: z.coerce
       .number({ message: "Enter a number of minutes" })
       .int("Use a whole number")

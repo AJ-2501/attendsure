@@ -18,6 +18,7 @@ export interface EventRow {
   time_in_closes_at: string;
   time_out_opens_at: string | null;
   time_out_closes_at: string | null;
+  time_in_qr_ttl_seconds: number;
   time_out_qr_ttl_seconds: number;
   capacity: number;
   allow_time_in: boolean;

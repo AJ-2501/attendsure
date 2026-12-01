@@ -5,7 +5,7 @@ import { useFormStatus } from "react-dom";
 import { AlertTriangle, ChevronDown, Clock, Loader2, LogOut, Plus, QrCode, RefreshCw, Save, Sun } from "lucide-react";
 import { STUDENT_ID_EXAMPLE, YEAR_LEVELS } from "@/lib/schemas";
 import { createClient } from "@/lib/supabase/client";
-import { claimAction, requestTimeOutPass, saveProfileAction, type ClaimState, type ProfileState } from "./actions";
+import { claimAction, requestAttendancePass, saveProfileAction, type ClaimState, type ProfileState } from "./actions";
 
 /**
  * Re-fetch attendance while the tab is visible so a scan shows up without reloading.
@@ -148,9 +148,10 @@ function useCountdown(until: string | null) {
   return left;
 }
 
-/** Time-out pass: generated on demand (short-lived), shown with a live countdown and save-to-photos. */
-export function TimeOutPass({
+/** Time-in / time-out pass: generated on demand (short-lived), shown with a live countdown and save-to-photos. */
+export function AttendancePass({
   registrationId,
+  action,
   initial,
   eventName,
   attendeeName,
@@ -159,6 +160,7 @@ export function TimeOutPass({
   referenceCode,
 }: {
   registrationId: string;
+  action: "time_in" | "time_out";
   initial: { token: string; expiresAt: string } | null;
   eventName?: string;
   attendeeName?: string;
@@ -172,11 +174,13 @@ export function TimeOutPass({
   const [pending, start] = useTransition();
   const left = useCountdown(pass?.expiresAt ?? null);
   const expired = pass !== null && left !== null && left <= 0;
+  const label = action === "time_in" ? "Time in" : "Time out";
+  const noun = action === "time_in" ? "time-in" : "time-out";
 
   function generate() {
     setError(null);
     start(async () => {
-      const r = await requestTimeOutPass(registrationId);
+      const r = await requestAttendancePass(registrationId, action);
       if (r.ok) {
         setPass({ token: r.token, expiresAt: r.expiresAt });
         // Background refresh without delaying pass display
@@ -193,7 +197,7 @@ export function TimeOutPass({
       <div className="flex flex-col items-center gap-2 w-full">
         <QrImage
           token={pass.token}
-          label="Time out"
+          label={label}
           eventName={eventName}
           attendeeName={attendeeName}
           maskedStudentId={maskedStudentId}
@@ -211,9 +215,9 @@ export function TimeOutPass({
   return (
     <div className="flex flex-col gap-2">
       <button type="button" onClick={generate} disabled={pending} className="btn-primary btn-lg w-full">
-        {pending ? <><Loader2 className="w-4 h-4 animate-spin" /> Generating…</> : <><QrCode className="w-5 h-5" aria-hidden="true" /> {expired ? "Generate a new time-out QR" : "Get my time-out QR"}</>}
+        {pending ? <><Loader2 className="w-4 h-4 animate-spin" /> Generating…</> : <><QrCode className="w-5 h-5" aria-hidden="true" /> {expired ? `Generate a new ${noun} QR` : `Get my ${noun} QR`}</>}
       </button>
-      {expired && <p className="text-xs text-center text-[#4b6362]">Your previous time-out QR expired.</p>}
+      {expired && <p className="text-xs text-center text-[#4b6362]">Your previous {noun} QR expired.</p>}
       {error && <p role="alert" className="text-sm font-semibold text-danger-600 text-center">{error}</p>}
     </div>
   );

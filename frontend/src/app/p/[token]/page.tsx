@@ -25,9 +25,12 @@ export default async function ParticipantPage({ params, searchParams }: Props) {
   const [view, session] = await Promise.all([getParticipantByAccessToken(token), getSessionProfile()]);
   if (!view) notFound();
 
-  // Re-derive the time-in token for display if not yet used.
-  const timeInCred = view.credentials.find((c) => c.action === "time_in" && !c.used_at && !c.revoked_at);
-  const timeInToken = timeInCred ? getTokenForCredential(timeInCred.id) : null;
+  // Re-derive a still-valid time-in token so a reload keeps showing the pass.
+  const now = new Date().getTime();
+  const timeInCred = view.credentials.find(
+    (c) => c.action === "time_in" && !c.used_at && !c.revoked_at && c.expires_at !== null && Date.parse(c.expires_at) > now,
+  );
+  const timeIn = timeInCred ? { token: getTokenForCredential(timeInCred.id), expiresAt: timeInCred.expires_at! } : null;
 
   const data = {
     fullName: view.fullName,
@@ -46,7 +49,10 @@ export default async function ParticipantPage({ params, searchParams }: Props) {
       timezone: view.event.timezone,
       allow_time_in: view.event.allow_time_in,
       allow_time_out: view.event.allow_time_out,
+      time_in_qr_ttl_seconds: view.event.time_in_qr_ttl_seconds,
       time_out_qr_ttl_seconds: view.event.time_out_qr_ttl_seconds,
+      time_in_opens_at: view.event.time_in_opens_at,
+      time_in_closes_at: view.event.time_in_closes_at,
       time_out_opens_at: view.event.time_out_opens_at,
       time_out_closes_at: view.event.time_out_closes_at,
     },
@@ -64,7 +70,7 @@ export default async function ParticipantPage({ params, searchParams }: Props) {
       usedAt: c.used_at,
       revokedAt: c.revoked_at,
     })),
-    timeInToken,
+    timeIn,
   };
 
   // Signed-in students always get a way back to their dashboard.

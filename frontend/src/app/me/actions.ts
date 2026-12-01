@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { requireStudentPage } from "@/lib/auth/session";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { claimRegistrationSchema } from "@/lib/schemas";
-import { claimRegistration, issueTimeOutPass, registerFromProfile, reissuePassLink, updateStudentProfile } from "@/lib/services/students";
+import { claimRegistration, issueAttendancePass, registerFromProfile, reissuePassLink, updateStudentProfile } from "@/lib/services/students";
 import { message } from "@/lib/messages";
 
 export async function openPass(formData: FormData) {
@@ -16,12 +16,13 @@ export async function openPass(formData: FormData) {
   redirect(`/p/${token}?from=me`);
 }
 
-export type TimeOutPassResult = { ok: true; token: string; expiresAt: string } | { ok: false; error: string };
+export type AttendancePassResult = { ok: true; token: string; expiresAt: string } | { ok: false; error: string };
 
-export async function requestTimeOutPass(registrationId: string): Promise<TimeOutPassResult> {
+export async function requestAttendancePass(registrationId: string, action: "time_in" | "time_out"): Promise<AttendancePassResult> {
   const student = await requireStudentPage();
-  if (!(await checkRateLimit("timeOutIssue", student.profileId, true))) return { ok: false, error: message("RATE_LIMITED") };
-  const r = await issueTimeOutPass(student.profileId, registrationId);
+  if (action !== "time_in" && action !== "time_out") return { ok: false, error: message("INVALID_ACTION") };
+  if (!(await checkRateLimit("passIssue", student.profileId, true))) return { ok: false, error: message("RATE_LIMITED") };
+  const r = await issueAttendancePass(student.profileId, registrationId, action);
   if (!r.ok || !("token" in r) || !r.token || !r.expiresAt) return { ok: false, error: message(r.code) };
   return { ok: true, token: r.token, expiresAt: r.expiresAt };
 }

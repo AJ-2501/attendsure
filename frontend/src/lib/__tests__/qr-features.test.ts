@@ -37,6 +37,7 @@ describe("Event Schema Validations", () => {
     timeInClosesAt: "2026-11-01T09:00:00Z",
     timeOutOpensAt: null,
     timeOutClosesAt: null,
+    timeInQrTtlMinutes: 15,
     timeOutQrTtlMinutes: 15,
     capacity: 250,
     allowTimeIn: true,

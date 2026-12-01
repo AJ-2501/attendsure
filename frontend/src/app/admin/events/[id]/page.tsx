@@ -35,6 +35,7 @@ function toFormValues(e: EventRow): Partial<EventInput> {
     timeInClosesAt: local(e.time_in_closes_at)!,
     timeOutOpensAt: local(e.time_out_opens_at),
     timeOutClosesAt: local(e.time_out_closes_at),
+    timeInQrTtlMinutes: Math.round((e.time_in_qr_ttl_seconds ?? 900) / 60),
     timeOutQrTtlMinutes: Math.round(e.time_out_qr_ttl_seconds / 60),
     capacity: e.capacity,
     allowTimeIn: e.allow_time_in,

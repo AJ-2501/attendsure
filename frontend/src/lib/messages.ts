@@ -6,7 +6,7 @@ export const RESULT_MESSAGES: Record<string, string> = {
   WRONG_ACTION: "Wrong QR type for the selected action (Time In vs Time Out).",
   REVOKED: "This QR code has been revoked. Ask the participant for their latest code.",
   ALREADY_USED: "This QR code has already been used.",
-  EXPIRED: "This time-out QR code has expired. The participant must generate a new one.",
+  EXPIRED: "This QR code has expired. The participant must generate a new one.",
   REGISTRATION_CANCELLED: "This registration has been cancelled.",
   NOT_REGISTERED: "No registration found for this participant in the selected event.",
   OUTSIDE_WINDOW: "Scanning is outside the configured window for this action.",
