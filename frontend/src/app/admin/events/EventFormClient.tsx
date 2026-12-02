@@ -294,10 +294,9 @@ export default function EventFormClient({ defaultValues, onSubmit, submitLabel, 
       </Section>
 
       <Section title="Attendance">
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <Toggle id="allowTimeIn" label="Time in" description="Scan students at arrival." field={register("allowTimeIn")} />
           <Toggle id="allowTimeOut" label="Time out" description="Scan students when leaving." field={register("allowTimeOut")} />
-          <Toggle id="requireTimeOut" label="Require time out" description="Needed for complete attendance." field={register("requireTimeOut")} />
         </div>
         {errors.allowTimeIn?.message && (
           <p className="field-error -mt-2 flex items-center gap-1.5" role="alert">
@@ -325,13 +324,6 @@ export default function EventFormClient({ defaultValues, onSubmit, submitLabel, 
         <F id="studentIdHint" label="Student ID hint" error={errors.studentIdHint?.message} hint="Shown under the Student ID field." className="sm:max-w-md">
           <input id="studentIdHint" {...register("studentIdHint")} {...aria("studentIdHint", true)} maxLength={120} className="input" placeholder="e.g. 2020001234 (10 digits, no dash)" />
         </F>
-        <div>
-          <p className="label">Also required</p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Toggle id="rf-department" label="Department" description="College / department." field={register("requiredFields.department")} />
-            <Toggle id="rf-year" label="Year level" description="1st to 4th year." field={register("requiredFields.year_level")} />
-          </div>
-        </div>
       </Section>
 
       {serverError && <div id="event-server-error" role="alert" tabIndex={-1} className="scan-rejected text-sm font-semibold outline-none">{serverError}</div>}
