@@ -85,7 +85,7 @@ const EventCard = memo(function EventCard({ item }: { item: EventItem }) {
                     : "Registration closed"}
             </span>
           )}
-          <span className="btn-ghost relative w-11 px-0 text-brand-600" aria-hidden="true">
+          <span className="btn-ghost relative pointer-events-none w-11 px-0 text-brand-600" aria-hidden="true">
             <ChevronRight className="w-5 h-5" />
           </span>
         </div>
