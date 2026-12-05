@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 
 /**
  * Entry point for every "Register" button:
- *  - signed-out visitors create their student account (and register for the event) in one form;
+ *  - signed-out visitors continue with Google (new students finish registration right after);
  *  - signed-in students confirm the event on their dashboard with one tap;
  *  - staff get the manual form for walk-in registrations.
  */
@@ -17,7 +17,7 @@ export default async function RegisterPage({ searchParams }: { searchParams: Pro
   const { event } = await searchParams;
   const eventQs = event && /^[0-9a-f-]{36}$/i.test(event) ? event : null;
   const session = await getSessionProfile();
-  if (!session) redirect(`/student/signup${eventQs ? `?event=${eventQs}` : ""}`);
+  if (!session) redirect(`/student/login${eventQs ? `?event=${eventQs}` : ""}`);
   if (!isStaffRole(session.role)) redirect(`/me${eventQs ? `?register=${eventQs}` : "#open-events"}`);
   return <StaffRegisterForm />;
 }

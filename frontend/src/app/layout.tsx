@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
+import { preconnect, prefetchDNS } from "react-dom";
 import "./globals.css";
 
 const jakarta = Plus_Jakarta_Sans({ subsets: ["latin"], variable: "--font-jakarta", display: "swap" });
@@ -24,6 +25,12 @@ export const viewport: Viewport = {
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
+  // Warm the connection to Supabase (auth, sign-in/out, realtime) before the first request needs it.
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (supabaseUrl) {
+    preconnect(supabaseUrl, { crossOrigin: "anonymous" });
+    prefetchDNS(supabaseUrl);
+  }
   return (
     <html lang="en" suppressHydrationWarning className={`${jakarta.variable} ${jetbrains.variable}`}>
       {/* Extensions (password managers, Grammarly) inject attributes on <body>; ignore only those. */}

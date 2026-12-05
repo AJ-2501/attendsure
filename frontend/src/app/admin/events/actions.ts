@@ -1,5 +1,6 @@
 "use server";
 import { revalidatePath, revalidateTag } from "next/cache";
+import { redirect } from "next/navigation";
 import { requirePermission, AuthError } from "@/lib/auth/session";
 import { createEvent, deleteEvent, getEventById, updateEvent, PUBLIC_EVENTS_TAG } from "@/lib/services/events";
 import { eventSchema } from "@/lib/schemas";
@@ -30,16 +31,26 @@ function refresh(id?: string) {
 }
 
 export async function createEventAction(data: unknown): Promise<EventFormResult> {
+  let id: string;
   try {
     const staff = await requirePermission("events.manage");
     const v = validation(data);
     if (v.failure) return v.failure;
     const event = await createEvent(v.parsed, staff.profileId);
-    refresh(event.id);
-    return { ok: true, id: event.id };
+    id = event.id;
+    // Admin lists always change; public pages only when students can see the new event.
+    revalidatePath("/admin");
+    revalidatePath("/admin/events");
+    if (event.status === "published") {
+      revalidateTag(PUBLIC_EVENTS_TAG, { expire: 0 });
+      revalidatePath("/");
+    }
   } catch (err) {
     return authFailure(err);
   }
+  // Redirecting here (outside the try: redirect() throws) sends the new event's edit page in this same
+  // response, instead of re-rendering the "new event" page and then navigating in a second request.
+  redirect(`/admin/events/${id}?saved=1`);
 }
 
 export async function updateEventAction(id: string, data: unknown): Promise<EventFormResult> {

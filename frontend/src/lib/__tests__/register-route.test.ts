@@ -24,6 +24,24 @@ describe("POST /api/register", () => {
     expect(registerParticipant).not.toHaveBeenCalled();
   });
 
+  it("refuses a student who hasn't finished registration (no bound student ID / consent)", async () => {
+    getSessionProfile.mockResolvedValue({ profileId: "p1", role: "student", email: "jdcruz.student@ua.edu.ph", profileComplete: false });
+    const res = await post({ eventId: crypto.randomUUID(), studentId: "2020001234" });
+    expect(res.status).toBe(403);
+    expect((await res.json()).error.code).toBe("PROFILE_INCOMPLETE");
+    expect(registerParticipant).not.toHaveBeenCalled();
+  });
+
+  it("forwards the college and section untouched (the year level is derived by the registration schema)", async () => {
+    getSessionProfile.mockResolvedValue({ profileId: "p1", role: "event_admin", email: null });
+    registerParticipant.mockResolvedValue({ ok: false, code: "VALIDATION_ERROR", fields: { section: ["Pick a College of Nursing section from the list"] } });
+    const body = { eventId: crypto.randomUUID(), department: "College of Nursing", section: "PHARMA-1A" };
+    const res = await post(body);
+    expect(registerParticipant).toHaveBeenCalledWith(body);
+    expect(res.status).toBe(422);
+    expect((await res.json()).error.fields.section[0]).toMatch(/College of Nursing section/);
+  });
+
   it("lets signed-in staff register a walk-in", async () => {
     getSessionProfile.mockResolvedValue({ profileId: "p1", role: "event_admin", email: null });
     registerParticipant.mockResolvedValue({

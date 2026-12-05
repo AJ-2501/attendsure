@@ -3,7 +3,7 @@ import { cache } from "react";
 import { createAdminClient } from "@/lib/supabase/server";
 import { FIELD, tdesDecrypt, tdesEncrypt } from "@/lib/crypto/tdes";
 import { deriveQrToken, newAccessToken, studentIdDigest } from "@/lib/crypto/tokens";
-import { normalizeStudentId, studentDetailsSchema, type StudentDetails } from "@/lib/schemas";
+import { normalizeName, normalizeStudentId, studentIdField, studentProfileUpdateSchema, type StudentDetails } from "@/lib/schemas";
 import { registerParticipant } from "@/lib/services/registrations";
 import { listPublishedEvents } from "@/lib/services/events";
 import { effectiveStatus, registrationPhase, timeOutWindow } from "@/lib/time";
@@ -222,8 +222,13 @@ export interface StudentProfile {
   department: string;
 }
 
+export type SaveDetailsResult = { ok: true } | { ok: false; code: "STUDENT_ID_TAKEN" | "SAVE_FAILED" };
+
+/** Postgres unique_violation: another profile already holds this student ID digest. */
+const UNIQUE_VIOLATION = "23505";
+
 /** Save a student's details on their profile (encrypted). */
-export async function saveStudentDetails(profileId: string, v: Omit<StudentDetails, "consent">): Promise<boolean> {
+export async function saveStudentDetails(profileId: string, v: Omit<StudentDetails, "consent">): Promise<SaveDetailsResult> {
   const { error } = await createAdminClient()
     .from("profiles")
     .update({
@@ -235,8 +240,67 @@ export async function saveStudentDetails(profileId: string, v: Omit<StudentDetai
       department: v.department,
     })
     .eq("id", profileId);
-  if (error) log.error("student_profile_save", { message: error.message });
-  return !error;
+  if (!error) return { ok: true };
+  if (error.code === UNIQUE_VIOLATION) return { ok: false, code: "STUDENT_ID_TAKEN" };
+  log.error("student_profile_save", { message: error.message });
+  return { ok: false, code: "SAVE_FAILED" };
+}
+
+/** True if a different account already holds this student ID (indexed: profiles_student_id_digest_idx). */
+export async function isStudentIdTaken(digest: string, exceptProfileId: string): Promise<boolean> {
+  const { data, error } = await createAdminClient()
+    .from("profiles")
+    .select("id")
+    .eq("student_id_digest", digest)
+    .neq("id", exceptProfileId)
+    .limit(1);
+  // Fail closed: if we can't check, don't bind the ID.
+  if (error) throw new Error(`student id lookup failed: ${error.message}`);
+  return (data ?? []).length > 0;
+}
+
+export const STUDENT_ID_TAKEN_MESSAGE =
+  "This Student ID is already linked to another Google account. If it's yours, contact the event organizer.";
+
+export type CompleteRegistrationResult = { ok: true } | { ok: false; fields: Record<string, string[]> };
+
+/**
+ * Onboarding, once per account: bind a student ID to this Google account (1-to-1, permanent), save the
+ * encrypted details, and record it in the audit log. An account that already has a student ID digest
+ * (e.g. from a claimed registration) must use that same ID.
+ */
+export async function completeStudentRegistration(
+  profileId: string,
+  details: Omit<StudentDetails, "consent">,
+  meta: { nameSource: "google" | "manual" },
+): Promise<CompleteRegistrationResult> {
+  const db = createAdminClient();
+  const digest = studentIdDigest(details.studentId);
+  const [{ data: current, error }, taken] = await Promise.all([
+    db.from("profiles").select("student_id_digest").eq("id", profileId).maybeSingle<{ student_id_digest: string | null }>(),
+    isStudentIdTaken(digest, profileId),
+  ]);
+  if (error || !current) return { ok: false, fields: { form: ["Couldn't load your account. Please sign in again."] } };
+  if (current.student_id_digest && current.student_id_digest !== digest) {
+    return { ok: false, fields: { studentId: ["This account is already linked to a different Student ID. Use the ID from your earlier registration."] } };
+  }
+  if (taken) return { ok: false, fields: { studentId: [STUDENT_ID_TAKEN_MESSAGE] } };
+
+  const saved = await saveStudentDetails(profileId, details);
+  if (!saved.ok) {
+    return saved.code === "STUDENT_ID_TAKEN"
+      ? { ok: false, fields: { studentId: [STUDENT_ID_TAKEN_MESSAGE] } }
+      : { ok: false, fields: { form: ["Couldn't save your details. Please try again."] } };
+  }
+
+  // Never store the student ID itself in the log; the profile row holds the (encrypted) binding.
+  const { error: auditError } = await db.from("attendance_audit_logs").insert({
+    actor_user_id: profileId,
+    action: "student.registered",
+    metadata: { name_source: meta.nameSource, had_digest: Boolean(current.student_id_digest) },
+  });
+  if (auditError) log.error("student_registered_audit_failed", { message: auditError.message });
+  return { ok: true };
 }
 
 type ProfileRow = { full_name_encrypted: string | null; student_id_encrypted: string | null; section: string | null; year_level: string | null; department: string | null };
@@ -274,7 +338,7 @@ const QUICK_ERRORS: Record<string, string> = {
 };
 
 const FIELD_LABEL: Record<string, string> = {
-  studentId: "Student ID", email: "Email", department: "Department", yearLevel: "Year level", section: "Section", fullName: "Name",
+  studentId: "Student ID", email: "Email", department: "College / department", yearLevel: "Year level & section", section: "Year level & section", fullName: "Name",
 };
 
 /** One-tap registration using the student's saved profile; links the registration to the account. */
@@ -285,8 +349,8 @@ export async function registerFromProfile(profileId: string, accountEmail: strin
     eventId,
     fullName: profile.fullName,
     studentId: profile.studentId,
+    // The year level is derived from the section by registerParticipant's schema.
     section: profile.section,
-    yearLevel: profile.yearLevel,
     department: profile.department,
     email: accountEmail ?? "",
     consent: true,
@@ -304,15 +368,40 @@ export async function registerFromProfile(profileId: string, accountEmail: strin
     }
     return { ok: false, message: QUICK_ERRORS[result.code] ?? "Couldn't register. Please try again." };
   }
+  // register_participant already issued the time-in pass (valid from time-in opening), so /me shows it right away.
   if (result.registrationId) await linkRegistration(profileId, result.registrationId, result.studentIdDigest);
   return { ok: true, referenceCode: result.referenceCode };
 }
 
-/** Update saved details (no credentials). */
+const LOCKED_ID = "Your Student ID is permanently linked to your account and can't be changed.";
+const LOCKED_NAME = "Your name comes from your Google account and can't be changed here.";
+
+/** Update saved details. Section, year level and department only: name and student ID are locked. */
 export async function updateStudentProfile(profileId: string, raw: unknown): Promise<{ ok: true } | { ok: false; fields: Record<string, string[]> }> {
-  const parsed = studentDetailsSchema.omit({ consent: true }).safeParse(raw);
-  if (!parsed.success) return { ok: false, fields: parsed.error.flatten().fieldErrors as Record<string, string[]> };
-  if (!(await saveStudentDetails(profileId, parsed.data))) return { ok: false, fields: { form: ["Couldn't save your details. Please try again."] } };
+  const input = (raw ?? {}) as Record<string, unknown>;
+  const parsed = studentProfileUpdateSchema.safeParse(input);
+  const current = await getStudentProfile(profileId);
+  if (!current) return { ok: false, fields: { form: ["Finish your registration first."] } };
+
+  // Reject tampered requests that try to change a locked field (blank or unchanged values are fine).
+  const fields: Record<string, string[]> = parsed.success ? {} : (parsed.error.flatten().fieldErrors as Record<string, string[]>);
+  if (typeof input.studentId === "string" && input.studentId.trim()) {
+    const id = studentIdField.safeParse(input.studentId);
+    if (!id.success || id.data !== current.studentId) fields.studentId = [LOCKED_ID];
+  }
+  if (typeof input.fullName === "string" && input.fullName.trim() && normalizeName(input.fullName) !== current.fullName) {
+    fields.fullName = [LOCKED_NAME];
+  }
+  if (!parsed.success || Object.keys(fields).length) return { ok: false, fields };
+
+  const { error } = await createAdminClient()
+    .from("profiles")
+    .update({ section: parsed.data.section, year_level: parsed.data.yearLevel, department: parsed.data.department })
+    .eq("id", profileId);
+  if (error) {
+    log.error("student_profile_update", { message: error.message });
+    return { ok: false, fields: { form: ["Couldn't save your details. Please try again."] } };
+  }
   return { ok: true };
 }
 

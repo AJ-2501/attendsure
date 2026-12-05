@@ -2,9 +2,22 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/server";
 import { hashScannedToken } from "@/lib/crypto/tokens";
-import type { EventStats } from "@/lib/types";
+import { FIELD, tdesDecrypt, type FieldKey } from "@/lib/crypto/tdes";
 import { getEventById } from "@/lib/services/events";
 import { formatCsvDateTime } from "@/lib/time";
+import type { ParticipantFilterValues } from "@/lib/participant-filters";
+import { applyParticipantFilters, attendanceEmbed } from "@/lib/services/participant-query";
+import type { AttendanceRow, EventStats, RegistrationRow } from "@/lib/types";
+
+const NO_FILTERS: ParticipantFilterValues = { q: "", department: "", section: "", status: "" };
+/** CSV rows end in CRLF (RFC 4180), which spreadsheet apps expect. */
+const CRLF = "\r\n";
+
+type ExportAttendance = Pick<AttendanceRow, "time_in_at" | "time_out_at" | "status">;
+type ExportRow = Pick<
+  RegistrationRow,
+  "id" | "reference_code" | "participant_name_encrypted" | "student_id_encrypted" | "section" | "year_level" | "department" | "registration_status" | "registered_at"
+> & { attendance_records: ExportAttendance | ExportAttendance[] | null };
 
 export type ScanResult = {
   code: string;
@@ -126,31 +139,61 @@ export async function getAuditLog(eventId: string, page = 1, pageSize = 25) {
 }
 
 /**
- * Personal data leaves the system still encrypted (3DES envelopes); admins with
- * `records.decrypt` can reveal it on /admin/decrypt, where each access is audited.
+ * One CSV cell, quoted. Values starting with = + - @ tab or CR get a leading ' so spreadsheet apps show
+ * them as text instead of running them as formulas (CSV injection), e.g. a name like "=HYPERLINK(...)".
  */
-export async function exportAttendanceCsv(eventId: string): Promise<string> {
+export function csvCell(value: unknown): string {
+  let s = value === null || value === undefined ? "" : String(value);
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return `"${s.replace(/"/g, '""')}"`;
+}
+
+/** Decrypt one field for the export; a damaged value becomes a marker instead of failing the whole file. */
+function decryptCell(envelope: string, field: (typeof FIELD)[FieldKey]): string {
+  try {
+    return tdesDecrypt(envelope, field);
+  } catch {
+    return "(unreadable)";
+  }
+}
+
+export const CSV_HEADER =
+  "reference_code,name,student_id,section,year_level,department,registration_status,time_in_at,time_out_at,attendance_status,registered_at";
+
+/**
+ * Attendance export with names and student IDs DECRYPTED. Call it only after the request is authorized
+ * (`records.decrypt`) and the export is recorded in the audit log (see /api/reports/export).
+ */
+export async function exportAttendanceCsv(
+  eventId: string,
+  filters: ParticipantFilterValues = NO_FILTERS,
+): Promise<{ csv: string; rowCount: number }> {
   const db = createAdminClient();
-  const [{ data }, event] = await Promise.all([
-    db
-      .from("registrations")
-      .select("id, reference_code, participant_name_encrypted, student_id_encrypted, section, year_level, department, registration_status, registered_at, attendance_records(time_in_at, time_out_at, time_in_ref, time_out_ref, status)")
-      .eq("event_id", eventId)
-      .order("registered_at"),
+  // Same filter rules as the Participants list (participant-query.ts): the file holds exactly the rows on screen.
+  const query = db
+    .from("registrations")
+    .select(
+      "id, reference_code, participant_name_encrypted, student_id_encrypted, section, year_level, department, registration_status, registered_at, " +
+        `${attendanceEmbed(filters)}(time_in_at, time_out_at, status)`,
+    )
+    .eq("event_id", eventId);
+  const [{ data, error }, event] = await Promise.all([
+    applyParticipantFilters(query, filters).order("registered_at").returns<ExportRow[]>(),
     getEventById(eventId),
   ]);
-  if (!data) return "";
+  // Never hand out a silently empty file when the read failed.
+  if (error) throw error;
+  const list = data ?? [];
   const tz = event?.timezone ?? "Asia/Manila";
   const fmt = (iso: string | null | undefined) => formatCsvDateTime(iso, tz);
-  const escape = (s: string) => `"${s.replace(/"/g, '""')}"`;
-  const header = "reference_code,name_encrypted,student_id_encrypted,section,year_level,department,registration_status,time_in_at,time_in_ref,time_out_at,time_out_ref,attendance_status,registered_at";
-  const rows = data.map((r) => {
+  const rows = list.map((r) => {
     const att = Array.isArray(r.attendance_records) ? r.attendance_records[0] : r.attendance_records;
     return [
-      r.reference_code, r.participant_name_encrypted, r.student_id_encrypted, r.section, r.year_level ?? "", r.department ?? "",
-      r.registration_status, fmt(att?.time_in_at), att?.time_in_ref ?? "",
-      fmt(att?.time_out_at), att?.time_out_ref ?? "", att?.status ?? "", fmt(r.registered_at),
-    ].map(String).map(escape).join(",");
+      r.reference_code, decryptCell(r.participant_name_encrypted, FIELD.name), decryptCell(r.student_id_encrypted, FIELD.studentId),
+      r.section, r.year_level ?? "", r.department ?? "",
+      r.registration_status, fmt(att?.time_in_at), fmt(att?.time_out_at), att?.status ?? "", fmt(r.registered_at),
+    ].map(csvCell).join(",");
   });
-  return [header, ...rows].join("\r\n");
+  // The BOM makes Excel open the file as UTF-8 (names with ñ, é, …).
+  return { csv: "\uFEFF" + [CSV_HEADER, ...rows].join(CRLF), rowCount: list.length };
 }

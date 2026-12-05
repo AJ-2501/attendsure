@@ -2,7 +2,8 @@
 import { Suspense, useState, useEffect, useMemo } from "react";
 import { useForm, useWatch, type Resolver } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { buildRegistrationSchema, YEAR_LEVELS } from "@/lib/schemas";
+import { buildRegistrationSchema, currentDepartmentAndSection } from "@/lib/schemas";
+import DepartmentSectionFields, { sectionFitsDepartment } from "@/components/DepartmentSectionFields";
 import { AlertTriangle, CheckCircle, ChevronDown, ChevronLeft, Loader2, ShieldCheck, UserRound } from "lucide-react";
 import Link from "next/link";
 import { formatInZone } from "@/lib/time";
@@ -58,6 +59,8 @@ function FieldError({ id, message }: { id: string; message?: string }) {
   );
 }
 
+const FIELD_ORDER: (keyof FormValues)[] = ["eventId", "fullName", "studentId", "department", "section", "yearLevel", "email", "consent"];
+
 const DEFAULT_REQUIRED_FIELDS = { department: true, year_level: true, email: true };
 const requiredFieldsOf = (e: EventSummary | null | undefined) => e?.required_fields ?? DEFAULT_REQUIRED_FIELDS;
 
@@ -92,10 +95,16 @@ function RegisterForm() {
     control,
     handleSubmit,
     setValue,
+    getValues,
     setError,
     setFocus,
     formState: { errors },
-  } = useForm<FormValues>({ resolver, mode: "onTouched", defaultValues: { eventId: "", consent: true } });
+  } = useForm<FormValues>({
+    resolver,
+    mode: "onTouched",
+    // Consent is never pre-ticked: the participant agrees themselves.
+    defaultValues: { eventId: "", department: "", section: "" },
+  });
 
   useEffect(() => {
     fetch("/api/register", { cache: "no-store" })
@@ -109,9 +118,10 @@ function RegisterForm() {
         if (p) {
           setValue("fullName", p.fullName);
           setValue("studentId", p.studentId);
-          setValue("section", p.section);
-          if (p.yearLevel) setValue("yearLevel", p.yearLevel);
-          if (p.department) setValue("department", p.department);
+          // Legacy college/section values come back empty so they're picked from the new lists.
+          const saved = currentDepartmentAndSection(p.department, p.section);
+          setValue("department", saved.department);
+          setValue("section", saved.section);
         }
         if (r.data.me?.email) setValue("email", r.data.me.email);
         const wanted = searchParams.get("event");
@@ -133,6 +143,8 @@ function RegisterForm() {
   const watchEvent = useWatch({ control, name: "eventId" });
   const selectedEvent = events.find((e) => e.id === watchEvent) ?? null;
   const rf = requiredFieldsOf(selectedEvent);
+  const department = useWatch({ control, name: "department" }) ?? "";
+  const section = useWatch({ control, name: "section" }) ?? "";
 
   async function onSubmit(values: FormValues) {
     setState("submitting");
@@ -229,7 +241,8 @@ function RegisterForm() {
         <form
           className="flex flex-col gap-4"
           onSubmit={handleSubmit(onSubmit, (errs) => {
-            const first = Object.keys(errs)[0] as keyof FormValues | undefined;
+            // Focus in on-screen order (the section picker stays disabled until a college is chosen).
+            const first = FIELD_ORDER.find((k) => errs[k]);
             if (first) setFocus(first);
           })}
           noValidate
@@ -269,34 +282,19 @@ function RegisterForm() {
               )}
             </div>
 
-            <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-4">
-              <div className="min-w-0">
-                <label className="label" htmlFor="section">Section *</label>
-                <input id="section" {...register("section")} {...aria("section")} placeholder="e.g. BSN-1A" autoCapitalize="characters" maxLength={40} className="input" />
-                <FieldError id="section-msg" message={err("section")} />
-              </div>
-              {(rf.year_level || selectedEvent) && (
-                <div className="min-w-0">
-                  <label className="label" htmlFor="yearLevel">Year level {rf.year_level ? "*" : "(optional)"}</label>
-                  <div className="relative">
-                    <select id="yearLevel" {...register("yearLevel")} {...aria("yearLevel")} className="input appearance-none pr-9">
-                      <option value="">Select…</option>
-                      {YEAR_LEVELS.map((y) => <option key={y} value={y}>{y}</option>)}
-                    </select>
-                    <ChevronDown className="w-4 h-4 absolute right-3 top-1/2 -translate-y-1/2 text-[#4b6362] pointer-events-none" aria-hidden="true" />
-                  </div>
-                  <FieldError id="yearLevel-msg" message={err("yearLevel")} />
-                </div>
-              )}
-            </div>
-
-            {(rf.department || selectedEvent) && (
-              <div>
-                <label className="label" htmlFor="department">College / department {rf.department ? "*" : "(optional)"}</label>
-                <input id="department" {...register("department")} {...aria("department")} placeholder="College of Nursing and Pharmacy" maxLength={120} className="input" />
-                <FieldError id="department-msg" message={err("department")} />
-              </div>
-            )}
+            <DepartmentSectionFields
+              department={department}
+              section={section}
+              departmentProps={register("department", {
+                // A section from the other college no longer fits: clear it so it's picked again.
+                onChange: (e) => {
+                  if (!sectionFitsDepartment(getValues("section"), e.target.value)) setValue("section", "");
+                },
+              })}
+              sectionProps={register("section")}
+              departmentError={err("department")}
+              sectionError={err("section") ?? err("yearLevel")}
+            />
 
             {rf.email && (
               <div>

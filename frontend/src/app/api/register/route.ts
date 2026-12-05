@@ -69,6 +69,11 @@ export const POST = handle("register", async (req: NextRequest) => {
   const body = rawBody as Record<string, unknown>;
   const student = session.role === "student" ? session : null;
 
+  // Students must finish registration (bound student ID + Data Privacy consent) before registering for events.
+  if (student && !student.profileComplete) {
+    return fail(403, "PROFILE_INCOMPLETE", "Complete your student registration first.");
+  }
+
   // One account = one student ID.
   if (student) {
     const digest = await getProfileDigest(student.profileId);

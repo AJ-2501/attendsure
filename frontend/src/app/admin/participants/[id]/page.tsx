@@ -2,10 +2,11 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { clsx } from "clsx";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, KeyRound, Lock } from "lucide-react";
 import { requirePagePermission } from "@/lib/auth/session";
+import { can } from "@/lib/auth/permissions";
 import { createAdminClient } from "@/lib/supabase/server";
-import { decryptIdentity, maskStudentId } from "@/lib/services/registrations";
+import { envelopePreview } from "@/lib/redact";
 import { getCredentialStatus } from "@/lib/services/credentials";
 import { formatInZone } from "@/lib/time";
 import type { AttendanceRow, EventRow, RegistrationRow } from "@/lib/types";
@@ -16,6 +17,8 @@ interface Props {
   params: Promise<{ id: string }>;
 }
 
+const STATUS_LABEL: Record<string, string> = { absent: "Not arrived", checked_in: "Timed in", completed: "Completed", cancelled: "Cancelled" };
+
 const STATUS_CLASS: Record<string, string> = {
   absent: "badge-gray",
   checked_in: "badge-blue",
@@ -24,7 +27,7 @@ const STATUS_CLASS: Record<string, string> = {
 };
 
 export default async function ParticipantDetailPage({ params }: Props) {
-  const [, { id }] = await Promise.all([requirePagePermission("participants.view"), params]);
+  const [staff, { id }] = await Promise.all([requirePagePermission("participants.view"), params]);
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
 
   // One parallel batch: registration (with its event embedded), attendance and credentials all key off the id.
@@ -38,19 +41,21 @@ export default async function ParticipantDetailPage({ params }: Props) {
   const { events: event, ...reg } = row;
   const tz = event?.timezone ?? "UTC";
 
-  let fullName = "(unable to decrypt)";
-  let studentId = "—";
-  try {
-    const identity = decryptIdentity(reg);
-    fullName = identity.fullName;
-    studentId = maskStudentId(identity.studentId);
-  } catch {}
+  // Identity stays encrypted here; only the audited CSV export reveals it.
+  const encrypted = (value: string, label: string) => (
+    <span className="inline-flex items-center gap-1.5 min-w-0 text-slate-600" title={`${label} is encrypted (3DES)`}>
+      <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+      <span className="sr-only">Encrypted:</span>
+      <span className="font-mono text-xs truncate">{envelopePreview(value)}</span>
+    </span>
+  );
+  const canDecrypt = can(staff.role, "records.decrypt");
 
   const status = reg.registration_status === "cancelled" ? "cancelled" : (att?.status ?? "absent");
   const rows: [string, React.ReactNode][] = [
     ["Event", event?.name ?? "—"],
-    ["Reference", <span key="ref" className="font-mono">{reg.reference_code}</span>],
-    ["Student ID", <span key="sid" className="font-mono">{studentId}</span>],
+    ["Name", encrypted(reg.participant_name_encrypted, "Name")],
+    ["Student ID", encrypted(reg.student_id_encrypted, "Student ID")],
     ["Section", reg.section],
     ["Year Level", reg.year_level ?? "—"],
     ["Department", reg.department ?? "—"],
@@ -66,8 +71,8 @@ export default async function ParticipantDetailPage({ params }: Props) {
         <ArrowLeft className="w-4 h-4" /> Back to participants
       </Link>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
-        <h1 className="text-xl sm:text-2xl font-bold text-slate-900 break-words min-w-0">{fullName}</h1>
-        <span className={clsx("badge", STATUS_CLASS[status] ?? "badge-gray")}>{status.replace("_", " ")}</span>
+        <h1 className="text-xl sm:text-2xl font-bold font-mono text-slate-900 break-words min-w-0">{reg.reference_code}</h1>
+        <span className={clsx("badge", STATUS_CLASS[status] ?? "badge-gray")}>{STATUS_LABEL[status] ?? status}</span>
       </div>
 
       <div className="card p-4 sm:p-6">
@@ -79,6 +84,15 @@ export default async function ParticipantDetailPage({ params }: Props) {
             </div>
           ))}
         </dl>
+        <p className="mt-4 pt-4 border-t border-slate-100 flex items-start gap-2 text-xs text-slate-500">
+          <KeyRound className="w-4 h-4 shrink-0 text-brand-600" aria-hidden="true" />
+          <span>
+            Name and student ID are stored encrypted.{" "}
+            {canDecrypt
+              ? "They are revealed only in the audited CSV export on the Attendance page."
+              : "Only admins with decrypt access can reveal them, in the audited CSV export."}
+          </span>
+        </p>
       </div>
 
       <div className="card overflow-hidden">

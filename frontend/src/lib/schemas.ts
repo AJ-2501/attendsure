@@ -19,10 +19,10 @@ export function normalizeSection(input: string): string {
   return input.normalize("NFKC").replace(/\s+/g, " ").trim().toUpperCase();
 }
 
-/** Collapse whitespace and map the college's former name to its current one. */
+/** Collapse whitespace and match a known college case-insensitively (e.g. "college of nursing" → "College of Nursing"). */
 export function normalizeDepartment(input: string): string {
   const s = input.replace(/\s+/g, " ").trim();
-  return s.toLowerCase() === "college of nursing" ? "College of Nursing and Pharmacy" : s;
+  return DEPARTMENTS.find((d) => d.toLowerCase() === s.toLowerCase()) ?? s;
 }
 
 /** Fixed for every event: a 10-digit UA student ID and a school (@ua.edu.ph) email. */
@@ -41,7 +41,85 @@ export function withFixedRules<T extends { department: boolean; year_level: bool
 }
 export type RequiredFields = z.infer<typeof requiredFieldsSchema>;
 
+/** Registration rules every new event gets (no longer edited in the event form). */
+export const DEFAULT_REQUIRED_FIELDS = { department: true, year_level: true };
+export const STUDENT_ID_HINT = "e.g. 2020001234 (10 digits, no dash)";
+
 export const YEAR_LEVELS = ["1st Year", "2nd Year", "3rd Year", "4th Year"] as const;
+export type YearLevel = (typeof YEAR_LEVELS)[number];
+
+export const DEPARTMENTS = ["College of Nursing", "College of Pharmacy"] as const;
+export type Department = (typeof DEPARTMENTS)[number];
+
+/**
+ * Sections each college offers, grouped as shown (bold headings) in the section dropdowns:
+ * Nursing by year ("NURSING · BSN-1" … "BSN-4"), Pharmacy as one "PHARMACY" group.
+ * The year level is not stored per group (PHARMACY mixes years): it comes from the section itself.
+ */
+export const SECTION_GROUPS_BY_DEPARTMENT: Record<Department, readonly { label: string; sections: readonly string[] }[]> = {
+  "College of Nursing": [
+    { label: "NURSING · BSN-1", sections: ["BSN-1A", "BSN-1B", "BSN-1C", "BSN-1D", "BSN-1E", "BSN-1F", "BSN-1G"] },
+    { label: "NURSING · BSN-2", sections: ["BSN-2A", "BSN-2B", "BSN-2C", "BSN-2D", "BSN-2E", "BSN-2F"] },
+    { label: "NURSING · BSN-3", sections: ["BSN-3A", "BSN-3B", "BSN-3C", "BSN-3D"] },
+    { label: "NURSING · BSN-4", sections: ["BSN-4A", "BSN-4B", "BSN-4C", "BSN-4D"] },
+  ],
+  "College of Pharmacy": [{ label: "PHARMACY", sections: ["PHARMA-1A", "PHARMA-2A", "PHARMA-3A", "PHARMA-4A"] }],
+};
+
+export const isDepartment = (v: string | null | undefined): v is Department => DEPARTMENTS.includes(v as Department);
+
+/** Every section a college offers, in dropdown order. */
+export function sectionsOf(department: string | null | undefined): readonly string[] {
+  return isDepartment(department) ? SECTION_GROUPS_BY_DEPARTMENT[department].flatMap((g) => g.sections) : [];
+}
+
+/** The college a section belongs to, if it is a known section. */
+export function departmentOfSection(section: string): Department | null {
+  return DEPARTMENTS.find((d) => sectionsOf(d).includes(section)) ?? null;
+}
+
+/** "BSN-2B" → "2nd Year", "PHARMA-4A" → "4th Year"; null for anything that isn't a known section. */
+export function yearLevelFromSection(section: string): YearLevel | null {
+  if (!departmentOfSection(section)) return null;
+  const year = Number(section.match(/-(\d)[A-Z]$/)?.[1]);
+  return YEAR_LEVELS[year - 1] ?? null;
+}
+
+/**
+ * For prefilling a form from saved data: keep the college and section only if they are still valid
+ * (legacy values such as "College of Nursing and Pharmacy" or a free-typed section come back empty).
+ */
+export function currentDepartmentAndSection(department: string | null | undefined, section: string | null | undefined) {
+  const d = normalizeDepartment(department ?? "");
+  const dept = isDepartment(d) ? d : "";
+  const sec = normalizeSection(section ?? "");
+  return { department: dept, section: dept && sectionsOf(dept).includes(sec) ? sec : "" };
+}
+
+const DEPARTMENT_REQUIRED = "Select your college or department";
+const SECTION_REQUIRED = "Select your year level & section";
+
+const departmentField = z.string().transform(normalizeDepartment).pipe(z.enum(DEPARTMENTS, { message: DEPARTMENT_REQUIRED }));
+const sectionField = z.string().transform(normalizeSection).pipe(z.string().min(1, SECTION_REQUIRED).max(40));
+/** Ignored on input: the year level always comes from the chosen section. */
+const derivedYearLevelField = z.string().optional();
+
+/** Cross-field rule: the section must be one the chosen college offers. Without a college, any known section. */
+function checkSectionForDepartment(v: { department?: string; section: string }, ctx: z.RefinementCtx) {
+  if (!v.section) return;
+  if (v.department && isDepartment(v.department)) {
+    if (!sectionsOf(v.department).includes(v.section)) {
+      ctx.addIssue({ code: "custom", path: ["section"], message: `Pick a ${v.department} section from the list` });
+    }
+  } else if (!departmentOfSection(v.section)) {
+    ctx.addIssue({ code: "custom", path: ["section"], message: SECTION_REQUIRED });
+  }
+}
+
+/** Fill the year level from the (already validated) section. */
+function deriveYearLevel<T extends { section: string }>(v: T): Omit<T, "yearLevel"> & { yearLevel: YearLevel } {
+  return { ...v, yearLevel: yearLevelFromSection(v.section) as YearLevel };
+}
 
 export const STUDENT_EMAIL_DOMAIN = "ua.edu.ph";
 export const STUDENT_EMAIL_EXAMPLE = "initialssurname.student@ua.edu.ph";
@@ -95,25 +173,15 @@ export function buildRegistrationSchema(rules: RegistrationRules) {
         .string()
         .transform(normalizeStudentId)
         .pipe(z.string().min(1, "Student ID is required").max(32).regex(idRe, `Invalid student ID. ${rules.studentIdHint}`)),
-      section: z
-        .string()
-        .transform(normalizeSection)
-        .pipe(z.string().min(1, "Enter your section, e.g. BSN-1A").max(40).regex(/^[A-Z0-9][A-Z0-9 \-]*$/, "Use letters, numbers, spaces or hyphens")),
+      section: sectionField,
       department: z
         .string()
         .optional()
         .default("")
         .transform(normalizeDepartment)
-        .pipe(rf.department ? z.string().min(2, "College/department is required").max(120) : z.string().max(120)),
-      yearLevel: z
-        .string()
-        .optional()
-        .default("")
-        .pipe(
-          rf.year_level
-            ? z.enum(YEAR_LEVELS, { message: "Select your year level" })
-            : z.union([z.enum(YEAR_LEVELS), z.literal("")]),
-        ),
+        .pipe(rf.department ? z.enum(DEPARTMENTS, { message: DEPARTMENT_REQUIRED }) : z.union([z.enum(DEPARTMENTS, { message: DEPARTMENT_REQUIRED }), z.literal("")])),
+      // The merged "Year level & section" dropdown sends no year level: it is derived below, so it is always present.
+      yearLevel: derivedYearLevelField,
       email: z
         .string()
         .optional()
@@ -136,10 +204,13 @@ export function buildRegistrationSchema(rules: RegistrationRules) {
         ),
     })
     .superRefine((v, ctx) => {
+      checkSectionForDepartment(v, ctx);
       if (rules.emailDomain && v.email && !v.email.endsWith(`@${rules.emailDomain}`)) {
         ctx.addIssue({ code: "custom", path: ["email"], message: `Use your @${rules.emailDomain} school email` });
       }
-    });
+    })
+    // Walk-in forms may leave the college blank when it isn't required: it follows from the section.
+    .transform((v) => deriveYearLevel({ ...v, department: v.department || departmentOfSection(v.section) || "" }));
 }
 export type RegistrationParsed = z.output<ReturnType<typeof buildRegistrationSchema>>;
 
@@ -179,23 +250,18 @@ export const correctionSchema = z
     message: "Time out cannot be earlier than time in",
   });
 
-export const ENVELOPE_PATTERN = /^v1\.[\w-]+\.[\w-]+\.[\w-]+$/;
-export const DECRYPT_BATCH_MAX = 500;
+/** Who is at the keyboard (admin accounts may be shared): recorded with every decrypting export. */
+export const decryptedByField = z
+  .string()
+  .trim()
+  .min(2, "Enter your full name")
+  .max(80, "Name is too long (max 80 characters)")
+  .regex(/^[\p{L}\p{M}][\p{L}\p{M} .'-]*$/u, "Use letters, spaces, periods, apostrophes or hyphens only")
+  .transform((s) => s.replace(/\s+/g, " "));
 
-export const decryptSchema = z.object({
-  values: z
-    .array(z.string().trim().max(4096).regex(ENVELOPE_PATTERN, "Not an AttendSure encrypted value"))
-    .min(1, "Add at least one encrypted value")
-    .max(DECRYPT_BATCH_MAX, `Decrypt at most ${DECRYPT_BATCH_MAX} values at a time`),
-  decryptedBy: z
-    .string()
-    .trim()
-    .min(2, "Enter your full name")
-    .max(80, "Name is too long (max 80 characters)")
-    .regex(/^[\p{L}\p{M}][\p{L}\p{M} .'-]*$/u, "Use letters, spaces, periods, apostrophes or hyphens only")
-    .transform((s) => s.replace(/\s+/g, " ")),
-  reason: z.string().trim().min(5, "Provide a reason (min 5 characters)").max(500),
-});
+export const auditReasonField = z.string().trim().min(5, "Provide a reason (min 5 characters)").max(500, "Reason is too long (max 500 characters)");
+
+// exportCsvSchema lives in participant-filters.ts: it normalizes the Participants filters, which build on this file.
 
 export const reissueSchema = z.object({
   registrationId: z.string().uuid(),
@@ -223,8 +289,9 @@ export const eventSchema = z
         return false;
       }
     }, "Invalid time zone"),
-    startsAt: dt,
-    endsAt: dt,
+    // Not asked for any more: derived from the attendance windows below (the columns stay for status and sorting).
+    startsAt: z.string().nullish(),
+    endsAt: z.string().nullish(),
     registrationOpensAt: dt,
     registrationClosesAt: dt,
     timeInOpensAt: dt,
@@ -246,18 +313,18 @@ export const eventSchema = z
       .int("Use a whole number")
       .min(1, "Capacity must be at least 1")
       .max(100000, "Capacity cannot exceed 100,000"),
-    allowTimeIn: z.boolean().default(true),
-    allowTimeOut: z.boolean().default(true),
-    requireTimeOut: z.boolean().default(true),
+    // Fixed: every event records time in and time out, and both are needed for complete attendance.
+    allowTimeIn: z.boolean().optional().transform(() => true as const),
+    allowTimeOut: z.boolean().optional().transform(() => true as const),
+    requireTimeOut: z.boolean().optional().transform(() => true as const),
     // No longer editable: every event uses the standard 10-digit student ID.
     studentIdPattern: z.string().optional().transform(() => STUDENT_ID_PATTERN),
-    studentIdHint: z.string().max(120, "Hint is too long (max 120 characters)").default(""),
-    requiredFields: requiredFieldsSchema,
+    studentIdHint: z.string().max(120, "Hint is too long (max 120 characters)").default(STUDENT_ID_HINT),
+    requiredFields: requiredFieldsSchema.prefault(DEFAULT_REQUIRED_FIELDS),
     status: z.enum(["draft", "published", "cancelled"]),
   })
   .superRefine((e, ctx) => {
     const t = (s: string) => new Date(s).getTime();
-    if (t(e.endsAt) <= t(e.startsAt)) ctx.addIssue({ code: "custom", path: ["endsAt"], message: "End must be after start" });
     if (t(e.registrationClosesAt) <= t(e.registrationOpensAt))
       ctx.addIssue({ code: "custom", path: ["registrationClosesAt"], message: "Must be after registration opens" });
     if (t(e.timeInClosesAt) <= t(e.timeInOpensAt))
@@ -268,9 +335,12 @@ export const eventSchema = z
       ctx.addIssue({ code: "custom", path: ["timeOutClosesAt"], message: "Select a time-out closing time" });
     if (!e.timeOutOpensAt && e.timeOutClosesAt)
       ctx.addIssue({ code: "custom", path: ["timeOutOpensAt"], message: "Select a time-out opening time" });
-    if (!e.allowTimeIn && !e.allowTimeOut)
-      ctx.addIssue({ code: "custom", path: ["allowTimeIn"], message: "Enable at least one attendance action" });
-  });
+    // The derived event end (time-out close) must come after its start (time-in open): events_time_order.
+    if (e.timeOutClosesAt && t(e.timeOutClosesAt) <= t(e.timeInOpensAt))
+      ctx.addIssue({ code: "custom", path: ["timeOutClosesAt"], message: "Must be after time-in opens" });
+  })
+  // The event runs from when time-in opens until the last attendance window closes.
+  .transform((e) => ({ ...e, startsAt: e.timeInOpensAt, endsAt: e.timeOutClosesAt ?? e.timeInClosesAt }));
 export type EventInput = z.input<typeof eventSchema>;
 export type EventParsed = z.output<typeof eventSchema>;
 
@@ -341,26 +411,31 @@ export const studentIdField = z
       .length(10, `Student ID must be 10 digits, e.g. ${STUDENT_ID_EXAMPLE}`),
   );
 
-/** One-time student sign-up: personal details + credentials, independent of any event. */
-export const studentProfileSchema = z.object({
-  fullName: z
-    .string()
-    .transform(normalizeName)
-    .pipe(
-      z
-        .string()
-        .min(3, "Enter your full name")
-        .max(120, "Name is too long")
-        .regex(/\S\s+\S/, "Enter your first and last name")
-        .regex(/^[\p{L}][\p{L}\s.'’-]*$/u, "Use letters, spaces, periods, hyphens and apostrophes only"),
-    ),
+export const fullNameField = z
+  .string()
+  .transform(normalizeName)
+  .pipe(
+    z
+      .string()
+      .min(3, "Enter your full name")
+      .max(120, "Name is too long")
+      .regex(/\S\s+\S/, "Enter your first and last name")
+      .regex(/^[\p{L}][\p{L}\s.'’-]*$/u, "Use letters, spaces, periods, hyphens and apostrophes only"),
+  );
+
+/** The Google account's name, normalized, if it is usable as a full name (else the student types it once). */
+export function verifiedGoogleName(displayName: string | null | undefined): string | null {
+  const r = fullNameField.safeParse(displayName ?? "");
+  return r.success ? r.data : null;
+}
+
+/** Fields of the event-independent student profile (refined per use below). */
+const studentProfileFields = z.object({
+  fullName: fullNameField,
   studentId: studentIdField,
-  section: z
-    .string()
-    .transform(normalizeSection)
-    .pipe(z.string().min(1, "Enter your section, e.g. BSN-1A").max(40).regex(/^[A-Z0-9][A-Z0-9 \-]*$/, "Use letters, numbers, spaces or hyphens")),
-  yearLevel: z.enum(YEAR_LEVELS, { message: "Select your year level" }),
-  department: z.string().transform(normalizeDepartment).pipe(z.string().min(2, "Enter your college or department").max(120)),
+  department: departmentField,
+  section: sectionField,
+  yearLevel: derivedYearLevelField,
   email: z
     .string()
     .trim()
@@ -376,9 +451,22 @@ export const studentProfileSchema = z.object({
     .regex(/[0-9]/, "Include at least one number"),
   consent: z.literal(true, { message: "You must agree to the data privacy notice" }),
 });
+
+/** One-time student sign-up: personal details + credentials, independent of any event. */
+export const studentProfileSchema = studentProfileFields.superRefine(checkSectionForDepartment).transform(deriveYearLevel);
 export type StudentProfileInput = z.input<typeof studentProfileSchema>;
 
-/** Student details collected before Google sign-in (the account itself comes from Google). */
-export const studentDetailsSchema = studentProfileSchema.omit({ email: true, password: true });
+/** Student details collected once, right after the first Google sign-in (the account itself comes from Google). */
+export const studentDetailsSchema = studentProfileFields
+  .omit({ email: true, password: true })
+  .superRefine(checkSectionForDepartment)
+  .transform(deriveYearLevel);
 export type StudentDetailsInput = z.input<typeof studentDetailsSchema>;
 export type StudentDetails = z.output<typeof studentDetailsSchema>;
+
+/** What a student may change later: name and student ID are locked once registration is complete. */
+export const studentProfileUpdateSchema = studentProfileFields
+  .pick({ department: true, section: true, yearLevel: true })
+  .superRefine(checkSectionForDepartment)
+  .transform(deriveYearLevel);
+export type StudentProfileUpdate = z.output<typeof studentProfileUpdateSchema>;

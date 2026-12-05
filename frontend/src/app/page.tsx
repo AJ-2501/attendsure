@@ -4,7 +4,7 @@ import { getLandingEvents, toPublicEvent } from "@/lib/services/events";
 import { effectiveStatus, registrationPhase } from "@/lib/time";
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowDown, QrCode, ScanLine, ShieldCheck, UserRound } from "lucide-react";
+import { QrCode, ScanLine, ShieldCheck, UserRound } from "lucide-react";
 import { Logo } from "@/components/Brand";
 import SealScene from "@/components/SealScene";
 import EventBrowser, { type EventItem } from "@/components/EventBrowser";
@@ -35,15 +35,6 @@ export default async function HomePage() {
       <header className="seal-hairline sticky top-0 z-20 bg-white/80 backdrop-blur-md pt-[env(safe-area-inset-top)]">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <Logo size="sm" />
-          <nav aria-label="Sign in" className="flex items-center gap-1.5 sm:gap-2">
-            <Link href="/login" prefetch={true} className="btn-ghost px-3 text-[#23403f]">Admin</Link>
-            <Link href="/student/login" prefetch={true} className="btn-primary px-3.5 sm:px-4 shadow-[0_6px_16px_-6px_oklch(0.51_0.086_186/0.6)]">
-              <UserRound className="w-4 h-4" aria-hidden="true" />
-              {/* Shorter label on the narrowest phones so the header never overflows. */}
-              <span className="max-[359px]:hidden">Student login</span>
-              <span className="min-[360px]:hidden">Log in</span>
-            </Link>
-          </nav>
         </div>
       </header>
 
@@ -75,11 +66,21 @@ export default async function HomePage() {
               Pick an event, get your personal QR pass, and show it at the door.
             </p>
             <div className="grid grid-cols-1 min-[400px]:grid-cols-2 sm:flex sm:flex-wrap gap-3 mt-1">
-              <JumpToEvents className="btn-primary btn-lg shadow-[0_10px_30px_-10px_rgb(45_212_191/0.7)]">
-                View events <ArrowDown className="w-5 h-5" aria-hidden="true" />
-              </JumpToEvents>
-              <Link href="/student/signup" prefetch={true} className="btn btn-lg border border-white/20 bg-white/5 text-white hover:bg-white/10 backdrop-blur">
-                <ShieldCheck className="w-5 h-5" aria-hidden="true" /> Create student account
+              <Link
+                href="/student/login"
+                prefetch={true}
+                aria-label="Student log in with your UA Google account"
+                className="btn-primary btn-lg shadow-[0_10px_30px_-10px_rgb(45_212_191/0.7)]"
+              >
+                <UserRound className="w-5 h-5" aria-hidden="true" /> Student Log In
+              </Link>
+              <Link
+                href="/login"
+                prefetch={true}
+                aria-label="Admin log in for event staff"
+                className="btn btn-lg border border-white/20 bg-white/5 text-white hover:bg-white/10 backdrop-blur"
+              >
+                <ShieldCheck className="w-5 h-5" aria-hidden="true" /> Admin Log In
               </Link>
             </div>
             {openCount > 0 && (
@@ -124,7 +125,7 @@ export default async function HomePage() {
               <span className="w-9 h-9 rounded-xl bg-mint/15 text-mint flex items-center justify-center"><ScanLine className="w-5 h-5" /></span>
               <span className="flex flex-col leading-tight">
                 <span className="text-[11px] text-[#9fc2bf]">At the door</span>
-                <span className="text-sm font-bold">Checked in</span>
+                <span className="text-sm font-bold">Timed in</span>
               </span>
             </div>
           </div>

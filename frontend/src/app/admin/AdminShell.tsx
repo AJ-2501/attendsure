@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { LayoutDashboard, ScanLine, Users, Calendar, BarChart2, ClipboardList, LogOut, Menu, X, Home, KeyRound } from "lucide-react";
+import { LayoutDashboard, ScanLine, Users, Calendar, BarChart2, ClipboardList, LogOut, Menu, X, Home } from "lucide-react";
 import { clsx } from "clsx";
 import { Logo } from "@/components/Brand";
 import { can, type Permission } from "@/lib/auth/permissions";
@@ -15,7 +15,6 @@ const LINKS: { href: string; icon: typeof Home; label: string; exact?: boolean; 
   { href: "/admin/events", icon: Calendar, label: "Events" },
   { href: "/admin/reports", icon: BarChart2, label: "Reports" },
   { href: "/admin/audit", icon: ClipboardList, label: "Audit Log" },
-  { href: "/admin/decrypt", icon: KeyRound, label: "Decrypt", permission: "records.decrypt" },
 ];
 
 interface Props {
@@ -46,7 +45,7 @@ export default function AdminShell({ displayName, email, role, children }: Props
       // Hard navigation: router.refresh() only clears the current route, so prefetched /admin
       // payloads (and a cached redirect from /admin to /login) would otherwise survive sign-out
       // and bounce the next sign-in back to the login page.
-      window.location.replace("/login");
+      window.location.replace("/");
     }
   }
 

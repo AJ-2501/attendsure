@@ -10,6 +10,8 @@ type ParticipantAttendance = Pick<AttendanceRow, "time_in_at" | "time_out_at" | 
 const PARTICIPANT_COLUMNS = "id, reference_code, section, registration_status, registered_at, participant_name_encrypted, student_id_encrypted";
 type ParticipantListRow = Pick<RegistrationRow, "id" | "reference_code" | "section" | "registration_status" | "registered_at" | "participant_name_encrypted" | "student_id_encrypted">;
 import type { EventParsed } from "@/lib/schemas";
+import { normalizeParticipantFilters } from "@/lib/participant-filters";
+import { applyParticipantFilters, attendanceEmbed } from "@/lib/services/participant-query";
 
 /** Deduplicated per request (React cache): repeated calls in one render share one query. */
 export const listPublishedEvents = cache(async (): Promise<EventRow[]> => {
@@ -41,7 +43,8 @@ export const getEventById = cache(async (id: string): Promise<EventRow | null> =
   return data;
 });
 
-export async function createEvent(parsed: EventParsed, profileId: string): Promise<EventRow> {
+/** Insert a new event; returns only what the caller needs (no full-row read-back). */
+export async function createEvent(parsed: EventParsed, profileId: string): Promise<Pick<EventRow, "id" | "status">> {
   const db = createAdminClient();
   const { data, error } = await db
     .from("events")
@@ -71,8 +74,8 @@ export async function createEvent(parsed: EventParsed, profileId: string): Promi
       status: parsed.status,
       created_by: profileId,
     })
-    .select()
-    .single<EventRow>();
+    .select("id, status")
+    .single<Pick<EventRow, "id" | "status">>();
   if (error) throw error;
   return data;
 }
@@ -123,6 +126,7 @@ export async function updateEvent(id: string, parsed: EventParsed, actorId: stri
 export async function listParticipants(opts: {
   eventId: string;
   q?: string;
+  department?: string;
   section?: string;
   status?: string;
   page: number;
@@ -132,18 +136,13 @@ export async function listParticipants(opts: {
 }) {
   const db = createAdminClient();
   const from = (opts.page - 1) * opts.pageSize;
-  // "cancelled" lives on the registration; the other statuses live on its attendance record.
-  const byAttendance = !!opts.status && opts.status !== "cancelled";
-  // Filtering on an embedded column only narrows the parent rows (and the count) with an inner join.
-  const embed = byAttendance ? "attendance_records!inner" : "attendance_records";
-  let q = db
+  // Same filter rules as the CSV export (participant-query.ts), so both always show the same rows.
+  const filters = normalizeParticipantFilters(opts);
+  const base = db
     .from("registrations")
-    .select(`${PARTICIPANT_COLUMNS}, ${embed}(time_in_at, time_out_at, status)`, { count: "exact" })
+    .select(`${PARTICIPANT_COLUMNS}, ${attendanceEmbed(filters)}(time_in_at, time_out_at, status)`, { count: "exact" })
     .eq("event_id", opts.eventId);
-  if (opts.section) q = q.ilike("section", `%${opts.section}%`);
-  if (opts.status === "cancelled") q = q.eq("registration_status", "cancelled");
-  else if (byAttendance) q = q.eq("attendance_records.status", opts.status!).neq("registration_status", "cancelled");
-  q = q.order(opts.sort, { ascending: opts.dir === "asc" }).range(from, from + opts.pageSize - 1);
+  const q = applyParticipantFilters(base, filters).order(opts.sort, { ascending: opts.dir === "asc" }).range(from, from + opts.pageSize - 1);
   const { data, count, error } = await q;
   if (error) throw error;
   // attendance_records.registration_id is unique, so PostgREST embeds it as a single object, not an array.
