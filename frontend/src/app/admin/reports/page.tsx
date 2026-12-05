@@ -3,7 +3,9 @@ import EventPicker from "../EventPicker";
 import { requirePagePermission } from "@/lib/auth/session";
 import { listAllEvents } from "@/lib/services/events";
 import { getEventStats, getSectionBreakdown } from "@/lib/services/attendance";
-import { BarChart2, Download } from "lucide-react";
+import { BarChart2 } from "lucide-react";
+import { can } from "@/lib/auth/permissions";
+import ExportCsvButton from "../ExportCsvButton";
 import ReportsCharts from "./ReportsCharts";
 
 export const metadata: Metadata = { title: "Reports" };
@@ -12,7 +14,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
   const loadReport = (id: string) =>
     Promise.all([getEventStats(id), getSectionBreakdown(id, "section"), getSectionBreakdown(id, "year_level")]);
   // Auth, the event list and (with ?event=) that event's report all load in one parallel batch.
-  const [, sp, { events }, early] = await Promise.all([
+  const [staff, sp, { events }, early] = await Promise.all([
     requirePagePermission("reports.view"),
     searchParams,
     listAllEvents(1, 50),
@@ -30,11 +32,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
           <h1 className="text-xl sm:text-2xl font-bold text-ink">Attendance Reports</h1>
           {activeEvent && <p className="text-slate-500 text-sm">{activeEvent.name}</p>}
         </div>
-        {eventId && (
-          <a href={`/api/reports/export?eventId=${eventId}`} download className="btn-secondary btn-sm gap-2">
-            <Download className="w-4 h-4" /> Export CSV
-          </a>
-        )}
+        {eventId && can(staff.role, "records.decrypt") && <ExportCsvButton eventId={eventId} eventName={activeEvent?.name} />}
       </div>
 
       {/* Event selector */}

@@ -10,9 +10,8 @@ import { STUDENT_EMAIL_DOMAIN } from "@/lib/schemas";
  * (the callback still enforces it), and `select_account` lets students who are also signed in to a
  * personal Gmail pick the right account instead of being signed in silently with the wrong one.
  */
-export async function startGoogleSignIn({ from, next }: { from: "login" | "signup"; next?: string | null }) {
+export async function startGoogleSignIn({ next }: { next?: string | null } = {}) {
   const callback = new URL("/auth/callback", window.location.origin);
-  callback.searchParams.set("from", from);
   if (next) callback.searchParams.set("next", next);
   const { error } = await createClient().auth.signInWithOAuth({
     provider: "google",
@@ -62,7 +61,7 @@ export function useResetOnPageShow(reset: () => void) {
   }, [reset]);
 }
 
-/** Student sign-in: one button, no password. */
+/** Student sign-in and registration: one button, no password. New students finish registration right after. */
 export default function GoogleSignInButton({ next, className }: { next?: string | null; className?: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -72,7 +71,7 @@ export default function GoogleSignInButton({ next, className }: { next?: string 
     setError(null);
     setBusy(true);
     try {
-      await startGoogleSignIn({ from: "login", next });
+      await startGoogleSignIn({ next });
     } catch {
       setBusy(false);
       setError("Can't reach Google right now. Check your connection and try again.");

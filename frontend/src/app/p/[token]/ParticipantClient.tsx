@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import { formatInZone, timeOutWindow } from "@/lib/time";
 import { ACTION_LABEL } from "@/lib/messages";
 import { QrCode, Clock, CheckCircle, CalendarDays, MapPin, Loader2, LogIn, LogOut, ChevronLeft } from "lucide-react";
@@ -95,6 +95,10 @@ interface QrDisplayProps {
   referenceCode: string;
   onRegenerate?: () => void;
   regenerating?: boolean;
+  /** Event time zone, so times read the same on the server and every phone. */
+  timezone: string;
+  /** A time-in pass issued before time-in opens: show when it becomes valid instead of an expiry time. */
+  notBefore?: { at: string; ttlMinutes: number };
 }
 
 function QrDisplay({
@@ -110,9 +114,20 @@ function QrDisplay({
   referenceCode,
   onRegenerate,
   regenerating = false,
+  timezone,
+  notBefore,
 }: QrDisplayProps) {
   const [dataUrl, setDataUrl] = useState<string | null>(null);
   const [expired, setExpired] = useState(false);
+  const [beforeOpen, setBeforeOpen] = useState(false);
+
+  useEffect(() => {
+    if (!notBefore) return;
+    const check = () => setBeforeOpen(Date.parse(notBefore.at) > Date.now());
+    check();
+    const id = setInterval(check, 5000);
+    return () => clearInterval(id);
+  }, [notBefore]);
 
   useEffect(() => {
     let alive = true;
@@ -163,7 +178,11 @@ function QrDisplay({
       {!expired && dataUrl && (
         <div className="flex flex-col items-center gap-2.5 w-full">
           <p className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-success-700">
-            <span className="w-2.5 h-2.5 rounded-full bg-success-500 animate-pulse" /> Ready to scan · turn up brightness
+            {beforeOpen ? (
+              <><Clock className="w-3.5 h-3.5" aria-hidden="true" /> Scannable once time-in opens · save it now</>
+            ) : (
+              <><span className="w-2.5 h-2.5 rounded-full bg-success-500 animate-pulse" /> Ready to scan · turn up brightness</>
+            )}
           </p>
           <SaveQrButton
             token={token}
@@ -178,11 +197,16 @@ function QrDisplay({
           />
         </div>
       )}
-      {expiresAt && (
-        <p className={clsx("text-xs text-center", expired ? "text-danger-600" : "text-slate-500")}>
-          {expired ? "Expired — please generate a new one" : `Expires: ${new Date(expiresAt).toLocaleTimeString()}`}
+      {beforeOpen && notBefore ? (
+        <p className="text-xs text-center font-semibold text-[#8a4b06]">
+          Time-in opens {formatInZone(notBefore.at, timezone, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} · Valid for{" "}
+          {notBefore.ttlMinutes} min once time-in starts
         </p>
-      )}
+      ) : expiresAt ? (
+        <p className={clsx("text-xs text-center", expired ? "text-danger-600" : "text-slate-500")}>
+          {expired ? "Expired — please generate a new one" : `Expires: ${formatInZone(expiresAt, timezone, { timeStyle: "short" })}`}
+        </p>
+      ) : null}
       {expired && onRegenerate && (
         <button onClick={onRegenerate} disabled={regenerating} className="btn-primary btn-lg w-full">
           {regenerating ? <><Loader2 className="w-4 h-4 animate-spin" /> Generating…</> : <><QrCode className="w-4 h-4" /> Generate a new {label.toLowerCase()} QR</>}
@@ -202,10 +226,16 @@ export default function ParticipantClient({ data, accessToken, back }: { data: P
 
   const att = data.attendance;
   const ev = data.event;
+  // Stable object: QrDisplay re-checks "has time-in opened?" only when it actually changes.
+  const timeInNotice = useMemo(
+    () => ({ at: ev.time_in_opens_at, ttlMinutes: Math.round(ev.time_in_qr_ttl_seconds / 60) }),
+    [ev.time_in_opens_at, ev.time_in_qr_ttl_seconds],
+  );
   const timeOutWindow_ = timeOutWindow({ starts_at: ev.starts_at, ends_at: ev.ends_at, time_out_opens_at: ev.time_out_opens_at, time_out_closes_at: ev.time_out_closes_at });
   const now = new Date();
   const timeInNotOpen = now < new Date(ev.time_in_opens_at);
-  const canGetTimeIn = ev.allow_time_in && att.timeInAt === null && !timeInNotOpen && now < new Date(ev.time_in_closes_at);
+  // A time-in pass can be had any time before time-in closes; before it opens it just isn't scannable yet.
+  const canGetTimeIn = ev.allow_time_in && att.timeInAt === null && now < new Date(ev.time_in_closes_at);
   const canGetTimeOut =
     ev.allow_time_out &&
     att.timeInAt !== null &&
@@ -261,15 +291,17 @@ export default function ParticipantClient({ data, accessToken, back }: { data: P
                     referenceCode={data.referenceCode}
                     onRegenerate={canGetTimeIn ? timeIn.issue : undefined}
                     regenerating={timeIn.issuing}
+                    timezone={ev.timezone}
+                    notBefore={timeInNotice}
                   />
                 ) : (
                   <div className="card p-5 flex flex-col items-center gap-3">
                     <LogIn className="w-8 h-8 text-brand-300" />
                     <p className="text-sm text-slate-500 text-center">
                       {canGetTimeIn
-                        ? `Your time-in QR will be valid for ${Math.round(ev.time_in_qr_ttl_seconds / 60)} minutes.`
-                        : timeInNotOpen
-                        ? `Time-in opens ${formatInZone(ev.time_in_opens_at, ev.timezone)}.`
+                        ? timeInNotOpen
+                          ? `Time-in opens ${formatInZone(ev.time_in_opens_at, ev.timezone)}. Get your QR now — it's valid for ${Math.round(ev.time_in_qr_ttl_seconds / 60)} minutes once time-in starts.`
+                          : `Your time-in QR will be valid for ${Math.round(ev.time_in_qr_ttl_seconds / 60)} minutes.`
                         : "The time-in scanning window has closed."}
                     </p>
                     {canGetTimeIn && (
@@ -309,6 +341,7 @@ export default function ParticipantClient({ data, accessToken, back }: { data: P
                     referenceCode={data.referenceCode}
                     onRegenerate={canGetTimeOut ? timeOut.issue : undefined}
                     regenerating={timeOut.issuing}
+                    timezone={ev.timezone}
                   />
                 ) : (
                   <div className="card p-5 flex flex-col items-center gap-3">

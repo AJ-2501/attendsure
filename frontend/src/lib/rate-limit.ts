@@ -10,12 +10,13 @@ export interface RateLimitRule {
 export const RATE_LIMITS = {
   register: { windowSeconds: 600, max: 10 }, // per IP
   studentSignup: { windowSeconds: 900, max: 5 }, // per IP (guards reference-code guessing)
+  onboarding: { windowSeconds: 900, max: 10 }, // per student account (guards student-ID probing)
   studentPass: { windowSeconds: 300, max: 10 }, // per student account
   participantView: { windowSeconds: 60, max: 60 }, // per IP
   passIssue: { windowSeconds: 60, max: 6 }, // time-in/out QR generation, per registration or student
   scan: { windowSeconds: 60, max: 120 }, // per staff member
   lookup: { windowSeconds: 60, max: 30 }, // per staff member
-  decrypt: { windowSeconds: 60, max: 10 }, // per staff member (bulk requests of up to 500 values)
+  export: { windowSeconds: 600, max: 10 }, // decrypting CSV exports, per staff member
 } satisfies Record<string, RateLimitRule>;
 
 export type Hit = (key: string, rule: RateLimitRule) => Promise<boolean>;

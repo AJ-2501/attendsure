@@ -1,33 +1,30 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { cookies } from "next/headers";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { isStaffRole, type Role } from "@/lib/auth/permissions";
-import { openPendingSignup, PENDING_SIGNUP_COOKIE } from "@/lib/auth/pending-signup";
+import { isProfileComplete, onboardingPath } from "@/lib/auth/session";
+import { isGoogleEmailVerified } from "@/lib/auth/google";
 import { STUDENT_EMAIL_REGEX } from "@/lib/schemas";
-import { registerFromProfile, saveStudentDetails } from "@/lib/services/students";
 import { log } from "@/lib/logger";
 import { safeNext } from "@/lib/safe-next";
 
 export const runtime = "nodejs";
 
 /**
- * Google OAuth return point (students only). Exchanges the code for a session, enforces the
- * school-email rule server-side (Google's `hd` hint can be bypassed), keeps staff out, then saves
- * the details the student filled in before leaving and registers them for the event they came from.
+ * Google OAuth return point — the single student entry (sign-in and registration). Exchanges the code
+ * for a session, enforces the verified school-email rule server-side (Google's `hd` hint can be bypassed)
+ * and keeps staff out. Registered students go to their dashboard; new ones stay signed in and finish
+ * registration on /student/onboarding, keeping the event they came to register for.
  */
 export async function GET(request: NextRequest) {
   const url = request.nextUrl;
-  const from = url.searchParams.get("from") === "signup" ? "signup" : "login";
   const next = safeNext(url.searchParams.get("next"));
-  const cookieStore = await cookies();
-  const pending = openPendingSignup(cookieStore.get(PENDING_SIGNUP_COOKIE)?.value);
+  const eventId = next?.match(/^\/me\?register=([0-9a-f-]{36})$/i)?.[1] ?? null;
 
-  // Errors go back to the page the student started on; a pending sign-up keeps its details (prefilled from the cookie).
+  // Errors go back to the sign-in page, keeping where the student was headed.
   const back = (error: string) => {
     const qs = new URLSearchParams({ error });
-    if (from === "signup" && pending?.eventId) qs.set("event", pending.eventId);
-    if (from === "login" && next) qs.set("next", next);
-    return NextResponse.redirect(new URL(`/student/${from}?${qs}`, request.url));
+    if (next) qs.set("next", next);
+    return NextResponse.redirect(new URL(`/student/login?${qs}`, request.url));
   };
 
   // Google returns ?error=access_denied when the student cancels the consent screen.
@@ -65,26 +62,13 @@ export async function GET(request: NextRequest) {
   };
 
   if (!STUDENT_EMAIL_REGEX.test(user.email ?? "")) return reject("domain");
+  if (!isGoogleEmailVerified(user)) return reject("unverified");
 
-  // Sign-in is for registered students only: no saved details, no linked registrations and no
-  // details waiting from the register form means this Google account never registered.
-  const registered = Boolean(profile.full_name_encrypted && profile.student_id_encrypted) || Boolean(profile.student_id_digest);
-  if (!registered && !pending) return reject("not_registered");
-
-  const email = user.email!.toLowerCase();
-  // Read from the row, not getStudentProfile(): that is request-cached and would hide the save below from registerFromProfile.
-  let hasDetails = Boolean(profile.full_name_encrypted && profile.student_id_encrypted);
-  let isNew = false;
-  // Existing accounts keep their saved details (editable on /me); new ones get what was just filled in.
-  if (!hasDetails && pending) hasDetails = isNew = await saveStudentDetails(profile.id, pending.details);
-  cookieStore.delete(PENDING_SIGNUP_COOKIE);
-
-  if (pending?.eventId && hasDetails) {
-    const reg = await registerFromProfile(profile.id, email, pending.eventId);
-    const qs = reg.ok ? `registered=${encodeURIComponent(reg.referenceCode)}` : `regError=${encodeURIComponent(reg.message)}`;
-    return NextResponse.redirect(new URL(`/me?${qs}`, request.url));
+  // New or unfinished account: stay signed in and complete registration (Student ID + consent) first.
+  if (!isProfileComplete(profile)) {
+    const dest = eventId || !next ? onboardingPath(eventId) : `/student/onboarding?next=${encodeURIComponent(next)}`;
+    return NextResponse.redirect(new URL(dest, request.url));
   }
-  // No saved details yet (signed in without filling the form): /me opens the details form.
-  const dest = next ?? (isNew ? "/me?welcome=1" : "/me");
-  return NextResponse.redirect(new URL(dest, request.url));
+  // Registered: straight to the dashboard (it shows the event's one-tap Register when `next` carries one).
+  return NextResponse.redirect(new URL(next ?? "/me", request.url));
 }

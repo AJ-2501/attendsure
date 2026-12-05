@@ -1,11 +1,11 @@
 "use client";
 import { useEffect, useState } from "react";
-import { useForm, type FieldErrors, type Resolver, type UseFormRegisterReturn } from "react-hook-form";
+import { useForm, type FieldErrors, type Resolver } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { STUDENT_EMAIL_DOMAIN, eventSchema, type EventInput } from "@/lib/schemas";
+import { DEFAULT_REQUIRED_FIELDS, STUDENT_ID_HINT, eventSchema, type EventInput } from "@/lib/schemas";
 import { zonedLocalToUtc } from "@/lib/time";
-import { AlertTriangle, CheckCircle2, ChevronDown, Info, Loader2 } from "lucide-react";
-import { usePathname, useRouter } from "next/navigation";
+import { AlertTriangle, CheckCircle2, ChevronDown, Loader2 } from "lucide-react";
+import { unstable_rethrow, usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import { clsx } from "clsx";
 
@@ -23,18 +23,19 @@ const TZ_OPTIONS = [
   "Asia/Tokyo", "UTC", "America/New_York", "America/Los_Angeles", "Europe/London",
 ];
 
+// Event start/end aren't asked for: the schema derives them from the time-in and time-out windows.
 const DATETIME_FIELDS = [
-  "startsAt", "endsAt", "registrationOpensAt", "registrationClosesAt",
+  "registrationOpensAt", "registrationClosesAt",
   "timeInOpensAt", "timeInClosesAt", "timeOutOpensAt", "timeOutClosesAt",
 ] as const;
 const LOCAL_DT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/;
 
 const LABELS: Record<string, string> = {
   name: "Event name", description: "Description", venue: "Venue", organizer: "Organizer", timezone: "Time zone",
-  startsAt: "Event start", endsAt: "Event end", registrationOpensAt: "Registration opens", registrationClosesAt: "Registration closes",
+  registrationOpensAt: "Registration opens", registrationClosesAt: "Registration closes",
   timeInOpensAt: "Time-in opens", timeInClosesAt: "Time-in closes", timeOutOpensAt: "Time-out opens", timeOutClosesAt: "Time-out closes",
-  timeInQrTtlMinutes: "Time-in QR validity", timeOutQrTtlMinutes: "Time-out QR validity", capacity: "Capacity", allowTimeIn: "Attendance actions",
-  studentIdHint: "Student ID hint", status: "Status",
+  timeInQrTtlMinutes: "Time-in QR validity", timeOutQrTtlMinutes: "Time-out QR validity", capacity: "Capacity",
+  status: "Status",
 };
 
 /**
@@ -62,6 +63,16 @@ const eventResolver: Resolver<EventInput> = async (values, ctx, opts) => {
   if (Object.keys(missing).length) return { values: {}, errors: { ...result.errors, ...missing } };
   return result;
 };
+
+/** True for Next.js control-flow errors (e.g. a server action's redirect), which the router handles itself. */
+function isNavigation(err: unknown) {
+  try {
+    unstable_rethrow(err);
+    return false;
+  } catch {
+    return true;
+  }
+}
 
 function F({ id, label, error, required, hint, children, className }: { id: string; label: string; error?: string; required?: boolean; hint?: string; children: React.ReactNode; className?: string }) {
   return (
@@ -92,23 +103,13 @@ function Section({ title, description, children }: { title: string; description?
   );
 }
 
-function Toggle({ id, label, description, field }: { id: string; label: string; description: string; field: UseFormRegisterReturn }) {
-  return (
-    <label htmlFor={id} className="flex items-start gap-3 cursor-pointer rounded-2xl border border-[#dce7e5] bg-[#f3f7f6] p-3.5 min-h-11 has-[:checked]:border-brand-400 has-[:checked]:bg-brand-50">
-      <input id={id} type="checkbox" {...field} className="mt-0.5 w-[22px] h-[22px] shrink-0 accent-brand-600" />
-      <span className="min-w-0">
-        <span className="block text-sm font-semibold text-ink">{label}</span>
-        <span className="block text-xs text-[#4b6362]">{description}</span>
-      </span>
-    </label>
-  );
-}
-
 export default function EventFormClient({ defaultValues, onSubmit, submitLabel, cancelHref = "/admin/events" }: Props) {
   const router = useRouter();
   const pathname = usePathname();
   const [serverError, setServerError] = useState<string | null>(null);
   const [justSaved, setJustSaved] = useState(false);
+  // Creating an event redirects from the server action; keep the button busy while the router navigates.
+  const [navigating, setNavigating] = useState(false);
   const [summaryKeys, setSummaryKeys] = useState<(keyof EventInput)[]>([]);
 
   const {
@@ -131,8 +132,9 @@ export default function EventFormClient({ defaultValues, onSubmit, submitLabel, 
       allowTimeIn: true,
       allowTimeOut: true,
       requireTimeOut: true,
-      studentIdHint: "e.g. 2020001234 (10 digits, no dash)",
-      requiredFields: { department: true, year_level: true },
+      // Registration rules aren't edited here any more: new events get the standard ones (edits keep the event's own).
+      studentIdHint: STUDENT_ID_HINT,
+      requiredFields: DEFAULT_REQUIRED_FIELDS,
       ...defaultValues,
     },
   });
@@ -170,14 +172,16 @@ export default function EventFormClient({ defaultValues, onSubmit, submitLabel, 
       if (result.ok && result.id) {
         const editUrl = `/admin/events/${result.id}`;
         if (pathname !== editUrl) {
-          router.push(`${editUrl}?saved=1`); // new event: open its edit page with a confirmation
+          // Fallback for actions that return instead of redirecting (createEventAction redirects itself).
+          router.push(`${editUrl}?saved=1`);
           return;
         }
         // Saved in place: the saved values become the new baseline, so "unsaved" clears.
         reset(raw);
         setJustSaved(true);
-        // The action's revalidatePath already re-rendered this page (header included); just drop any stale ?saved=1.
-        router.replace(editUrl, { scroll: false });
+        // The action's revalidatePath already re-rendered this page (header included). Only when the URL
+        // still carries ?saved=1 (from creating the event) is a navigation needed, to drop it.
+        if (new URLSearchParams(window.location.search).has("saved")) router.replace(editUrl, { scroll: false });
         return;
       }
       const fieldEntries = Object.entries(result.fields ?? {});
@@ -189,7 +193,12 @@ export default function EventFormClient({ defaultValues, onSubmit, submitLabel, 
       setServerError(result.error ?? "Could not save the event.");
       if (keys[0]) setFocus(keys[0], { shouldSelect: false });
       else requestAnimationFrame(() => document.getElementById("event-server-error")?.focus());
-    } catch {
+    } catch (err) {
+      if (isNavigation(err)) {
+        // The action redirected (event created): the router is already showing the new event.
+        setNavigating(true);
+        return;
+      }
       setServerError("Could not save the event. Check your connection and try again.");
       requestAnimationFrame(() => document.getElementById("event-server-error")?.focus());
     }
@@ -262,7 +271,10 @@ export default function EventFormClient({ defaultValues, onSubmit, submitLabel, 
         </div>
       </Section>
 
-      <Section title="Schedule" description="Enter times in the event's time zone.">
+      <Section
+        title="Schedule"
+        description="Enter times in the event's time zone. The event runs from when time-in opens until the last attendance window closes."
+      >
         <F id="timezone" label="Time zone" error={errors.timezone?.message}>
           <div className="relative">
             <select id="timezone" {...register("timezone")} {...aria("timezone")} className="input appearance-none pr-9">
@@ -271,11 +283,6 @@ export default function EventFormClient({ defaultValues, onSubmit, submitLabel, 
             <ChevronDown className="w-4 h-4 absolute right-3 top-1/2 -translate-y-1/2 text-[#4b6362] pointer-events-none" aria-hidden="true" />
           </div>
         </F>
-        <fieldset className="min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <legend className="sr-only">Event</legend>
-          {dt("startsAt", "Event starts")}
-          {dt("endsAt", "Event ends")}
-        </fieldset>
         <fieldset className="min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-[#eef4f3]">
           <legend className="sr-only">Registration window</legend>
           {dt("registrationOpensAt", "Registration opens")}
@@ -288,22 +295,12 @@ export default function EventFormClient({ defaultValues, onSubmit, submitLabel, 
         </fieldset>
         <fieldset className="min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-[#eef4f3]">
           <legend className="sr-only">Time-out window</legend>
-          {dt("timeOutOpensAt", "Time-out opens", false, "Optional. Defaults to the event start.")}
-          {dt("timeOutClosesAt", "Time-out closes", false, "Optional. Defaults to 2 hours after the event ends.")}
+          {dt("timeOutOpensAt", "Time-out opens", false)}
+          {dt("timeOutClosesAt", "Time-out closes", false)}
         </fieldset>
       </Section>
 
-      <Section title="Attendance">
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <Toggle id="allowTimeIn" label="Time in" description="Scan students at arrival." field={register("allowTimeIn")} />
-          <Toggle id="allowTimeOut" label="Time out" description="Scan students when leaving." field={register("allowTimeOut")} />
-          <Toggle id="requireTimeOut" label="Require time out" description="Needed for complete attendance." field={register("requireTimeOut")} />
-        </div>
-        {errors.allowTimeIn?.message && (
-          <p className="field-error -mt-2 flex items-center gap-1.5" role="alert">
-            <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" /> {errors.allowTimeIn.message}
-          </p>
-        )}
+      <Section title="Attendance" description="Students time in and time out with a QR pass; both are needed for complete attendance.">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <F id="timeInQrTtlMinutes" label="Time-in QR valid for (minutes)" required error={errors.timeInQrTtlMinutes?.message}>
             <input id="timeInQrTtlMinutes" type="number" inputMode="numeric" min={1} max={1440} {...register("timeInQrTtlMinutes")} {...aria("timeInQrTtlMinutes")} className="input" />
@@ -311,26 +308,6 @@ export default function EventFormClient({ defaultValues, onSubmit, submitLabel, 
           <F id="timeOutQrTtlMinutes" label="Time-out QR valid for (minutes)" required error={errors.timeOutQrTtlMinutes?.message}>
             <input id="timeOutQrTtlMinutes" type="number" inputMode="numeric" min={1} max={1440} {...register("timeOutQrTtlMinutes")} {...aria("timeOutQrTtlMinutes")} className="input" />
           </F>
-        </div>
-      </Section>
-
-      <Section title="Registration form" description="What students must enter when registering.">
-        <div className="flex items-start gap-2.5 rounded-2xl bg-brand-50 border border-brand-100 px-3.5 py-3 text-sm text-[#23403f]">
-          <Info className="w-4 h-4 mt-0.5 shrink-0 text-brand-600" aria-hidden="true" />
-          <p>
-            Always required: a <strong className="font-semibold text-ink">10-digit student ID</strong> and a{" "}
-            <strong className="font-semibold text-ink">school email (@{STUDENT_EMAIL_DOMAIN})</strong>.
-          </p>
-        </div>
-        <F id="studentIdHint" label="Student ID hint" error={errors.studentIdHint?.message} hint="Shown under the Student ID field." className="sm:max-w-md">
-          <input id="studentIdHint" {...register("studentIdHint")} {...aria("studentIdHint", true)} maxLength={120} className="input" placeholder="e.g. 2020001234 (10 digits, no dash)" />
-        </F>
-        <div>
-          <p className="label">Also required</p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Toggle id="rf-department" label="Department" description="College / department." field={register("requiredFields.department")} />
-            <Toggle id="rf-year" label="Year level" description="1st to 4th year." field={register("requiredFields.year_level")} />
-          </div>
         </div>
       </Section>
 
@@ -351,8 +328,8 @@ export default function EventFormClient({ defaultValues, onSubmit, submitLabel, 
           ) : null}
         </p>
         <Link href={cancelHref} className="btn-secondary btn-lg flex-1 sm:flex-none">Cancel</Link>
-        <button type="submit" disabled={isSubmitting} className="btn-primary btn-lg flex-[2] sm:flex-none sm:min-w-44">
-          {isSubmitting ? <><Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Saving…</> : submitLabel}
+        <button type="submit" disabled={isSubmitting || navigating} className="btn-primary btn-lg flex-[2] sm:flex-none sm:min-w-44">
+          {isSubmitting || navigating ? <><Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Saving…</> : submitLabel}
         </button>
       </div>
     </form>

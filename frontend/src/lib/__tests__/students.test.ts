@@ -10,7 +10,7 @@ const tenDigit = buildRegistrationSchema({
 const base = {
   eventId: "3f1c2b4a-8d6e-4f7a-9b0c-1d2e3f4a5b6c",
   fullName: "Maria Clara Santos",
-  section: "BSN 2-B",
+  section: "BSN-2B",
   consent: true,
 };
 
@@ -71,8 +71,7 @@ describe("Student profile sign-up (event-independent)", () => {
     fullName: "maria  clara santos",
     studentId: "2020001234",
     section: "bsn-1a",
-    yearLevel: "2nd Year",
-    department: "College of Nursing and Pharmacy",
+    department: "College of Nursing",
     email: "MCSantos.Student@UA.EDU.PH",
     password: "nurse2024",
     consent: true,
@@ -82,7 +81,7 @@ describe("Student profile sign-up (event-independent)", () => {
     const { studentProfileSchema } = await import("@/lib/schemas");
     const r = studentProfileSchema.safeParse(valid);
     expect(r.success).toBe(true);
-    expect(r.data).toMatchObject({ fullName: "Maria Clara Santos", section: "BSN-1A", email: "mcsantos.student@ua.edu.ph", studentId: "2020001234" });
+    expect(r.data).toMatchObject({ fullName: "Maria Clara Santos", section: "BSN-1A", yearLevel: "1st Year", email: "mcsantos.student@ua.edu.ph", studentId: "2020001234" });
   });
 
   it.each([["2020-001234"], [" 2020 001234 "]])("accepts %s by ignoring spaces and dashes", async (id) => {
@@ -102,17 +101,43 @@ describe("Student profile sign-up (event-independent)", () => {
     expect(r.error?.flatten().fieldErrors.studentId?.[0]).toMatch(msg);
   });
 
-  it("accepts up to 4th year and rejects beyond 4th year", async () => {
-    const { studentProfileSchema } = await import("@/lib/schemas");
-    expect(studentProfileSchema.safeParse({ ...valid, yearLevel: "4th Year" }).success).toBe(true);
-    expect(studentProfileSchema.safeParse({ ...valid, yearLevel: "5th Year" }).success).toBe(false);
-    expect(studentProfileSchema.safeParse({ ...valid, yearLevel: "Graduate" }).success).toBe(false);
+  it.each([
+    ["College of Nursing", "BSN-1G", "1st Year"],
+    ["College of Nursing", "BSN-2F", "2nd Year"],
+    ["College of Nursing", "BSN-3D", "3rd Year"],
+    ["College of Nursing", "BSN-4D", "4th Year"],
+    ["College of Pharmacy", "PHARMA-1A", "1st Year"],
+    ["College of Pharmacy", "PHARMA-2A", "2nd Year"],
+    ["College of Pharmacy", "PHARMA-3A", "3rd Year"],
+    ["College of Pharmacy", "PHARMA-4A", "4th Year"],
+  ])("derives the year level for %s %s (%s)", async (department, section, year) => {
+    const { studentDetailsSchema } = await import("@/lib/schemas");
+    const r = studentDetailsSchema.safeParse({ fullName: valid.fullName, studentId: valid.studentId, consent: true, department, section });
+    expect(r.data).toMatchObject({ department, section, yearLevel: year });
   });
 
-  it("requires year level, consent and a first + last name", async () => {
+  it("rejects a section from the other college", async () => {
     const { studentProfileSchema } = await import("@/lib/schemas");
-    const r = studentProfileSchema.safeParse({ ...valid, yearLevel: "", consent: false, fullName: "Maria" });
+    expect(studentProfileSchema.safeParse({ ...valid, department: "College of Pharmacy", section: "BSN-1A" }).error?.flatten().fieldErrors.section?.[0]).toMatch(
+      /College of Pharmacy section/,
+    );
+    expect(studentProfileSchema.safeParse({ ...valid, department: "College of Nursing", section: "PHARMA-1A" }).success).toBe(false);
+  });
+
+  it("requires a college, a section, consent and a first + last name", async () => {
+    const { studentProfileSchema } = await import("@/lib/schemas");
+    const r = studentProfileSchema.safeParse({ ...valid, department: "", section: "", consent: false, fullName: "Maria" });
     const f = r.error?.flatten().fieldErrors ?? {};
-    expect(Object.keys(f).sort()).toEqual(["consent", "fullName", "yearLevel"]);
+    expect(Object.keys(f).sort()).toEqual(["consent", "department", "fullName", "section"]);
+  });
+
+  it("limits profile updates to college and section, deriving the year level", async () => {
+    const { studentProfileUpdateSchema } = await import("@/lib/schemas");
+    expect(studentProfileUpdateSchema.parse({ department: "College of Pharmacy", section: "PHARMA-3A", yearLevel: "1st Year" })).toEqual({
+      department: "College of Pharmacy",
+      section: "PHARMA-3A",
+      yearLevel: "3rd Year",
+    });
+    expect(studentProfileUpdateSchema.safeParse({ department: "College of Nursing and Pharmacy", section: "BSN-1A" }).success).toBe(false);
   });
 });

@@ -8,8 +8,14 @@ import { clsx } from "clsx";
 import Link from "next/link";
 import DashboardRealtime from "./DashboardRealtime";
 import DashboardEventSwitcher from "./DashboardEventSwitcher";
+import ExportCsvButton from "./ExportCsvButton";
+import { can } from "@/lib/auth/permissions";
 
 export const metadata: Metadata = { title: "Dashboard" };
+
+const QUICK_ACTION = "min-h-[4.5rem] rounded-2xl p-3 flex flex-col justify-between gap-2 font-semibold text-sm transition-colors";
+const QUICK_PRIMARY = "bg-brand-600 text-white hover:bg-brand-700 shadow-[0_8px_20px_rgb(15_118_110/0.3)]";
+const QUICK_SECONDARY = "card text-ink hover:border-brand-300";
 
 const STATUS_CLASS: Record<string, string> = {
   ongoing: "badge-blue", open: "badge-green", upcoming: "badge-yellow",
@@ -19,7 +25,7 @@ const STATUS_CLASS: Record<string, string> = {
 function ProgressRing({ pct }: { pct: number }) {
   const r = 40, c = 2 * Math.PI * r;
   return (
-    <svg role="img" aria-label={`${pct} percent checked in`} viewBox="0 0 96 96" className="w-24 h-24 shrink-0">
+    <svg role="img" aria-label={`${pct} percent timed in`} viewBox="0 0 96 96" className="w-24 h-24 shrink-0">
       <defs>
         <linearGradient id="seal-ring" x1="0" y1="0" x2="1" y2="1">
           <stop offset="0%" stopColor="var(--color-seal-green)" />
@@ -55,7 +61,7 @@ export default async function AdminDashboard({ searchParams }: { searchParams: P
   });
   // Unused when the chain doesn't need it; keep a rejection from going unhandled.
   requestedStatsP.catch(() => undefined);
-  const [, { allEvents, primary, stats }] = await Promise.all([requirePagePermission("dashboard.view"), dataP]);
+  const [staff, { allEvents, primary, stats }] = await Promise.all([requirePagePermission("dashboard.view"), dataP]);
   const events = allEvents.slice(0, 10);
   const pct = stats && stats.registered > 0 ? Math.round((stats.timed_in / stats.registered) * 100) : 0;
 
@@ -71,19 +77,19 @@ export default async function AdminDashboard({ searchParams }: { searchParams: P
           { href: "/admin/scanner", icon: ScanLine, label: "Scan QR", primary: true },
           { href: primary ? `/admin/participants?event=${primary.id}` : "/admin/participants", icon: Users, label: "Attendance" },
           { href: "/admin/events/new", icon: Plus, label: "New event" },
-          ...(primary ? [{ href: `/api/reports/export?eventId=${primary.id}`, icon: Download, label: "Export CSV" }] : []),
-        ].map(({ href, icon: Icon, label, primary: isPrimary }) => {
-          const className = clsx(
-            "min-h-[4.5rem] rounded-2xl p-3 flex flex-col justify-between gap-2 font-semibold text-sm transition-colors",
-            isPrimary ? "bg-brand-600 text-white hover:bg-brand-700 shadow-[0_8px_20px_rgb(15_118_110/0.3)]" : "card text-ink hover:border-brand-300",
-          );
-          const content = <><Icon className="w-5 h-5" aria-hidden="true" />{label}</>;
-          // A file download is a plain link: <Link> would first try a client navigation, get CSV back,
-          // then reload the URL, building (and auditing) the export twice.
-          return href.startsWith("/api")
-            ? <a key={label} href={href} download className={className}>{content}</a>
-            : <Link key={label} href={href} prefetch={true} className={className}>{content}</Link>;
-        })}
+        ].map(({ href, icon: Icon, label, primary: isPrimary }) => (
+          <Link key={label} href={href} prefetch={true} className={clsx(QUICK_ACTION, isPrimary ? QUICK_PRIMARY : QUICK_SECONDARY)}>
+            <Icon className="w-5 h-5" aria-hidden="true" />
+            {label}
+          </Link>
+        ))}
+        {/* Decrypting export: asks who and why, and is audited (staff with records.decrypt only). */}
+        {primary && can(staff.role, "records.decrypt") && (
+          <ExportCsvButton eventId={primary.id} eventName={primary.name} className={clsx(QUICK_ACTION, QUICK_SECONDARY, "text-left")}>
+            <Download className="w-5 h-5" aria-hidden="true" />
+            Export CSV
+          </ExportCsvButton>
+        )}
       </nav>
 
       {primary && (
@@ -101,7 +107,7 @@ export default async function AdminDashboard({ searchParams }: { searchParams: P
               <div className="flex items-center gap-5">
                 <ProgressRing pct={pct} />
                 <div className="min-w-0 flex flex-col gap-1">
-                  <span className="text-xs font-bold tracking-wide uppercase text-[#4b6362]">Checked in</span>
+                  <span className="text-xs font-bold tracking-wide uppercase text-[#4b6362]">Timed in</span>
                   <span className="text-[28px] font-extrabold leading-none text-ink">
                     {stats.timed_in.toLocaleString()} <span className="text-base font-semibold text-[#4b6362]">/ {stats.registered.toLocaleString()}</span>
                   </span>

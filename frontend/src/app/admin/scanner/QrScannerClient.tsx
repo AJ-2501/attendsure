@@ -1,5 +1,5 @@
 "use client";
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback, useSyncExternalStore } from "react";
 import { AlertTriangle, Camera, CameraOff, CheckCircle, XCircle, Loader2, Wifi, WifiOff, Search, Volume2, VolumeX, ChevronDown, SwitchCamera, Flashlight, FlashlightOff } from "lucide-react";
 import { clsx } from "clsx";
 import { ACTION_LABEL } from "@/lib/messages";
@@ -37,6 +37,23 @@ type NativeDetectorCtor = {
   getSupportedFormats: () => Promise<string[]>;
 };
 
+function subscribeOnline(onChange: () => void) {
+  window.addEventListener("online", onChange);
+  window.addEventListener("offline", onChange);
+  return () => {
+    window.removeEventListener("online", onChange);
+    window.removeEventListener("offline", onChange);
+  };
+}
+
+/**
+ * Live online/offline state. The server can't know it, so it renders "online"; React keeps that value
+ * while hydrating (no mismatch) and then switches to the browser's real navigator.onLine.
+ */
+function useOnlineStatus() {
+  return useSyncExternalStore(subscribeOnline, () => navigator.onLine, () => true);
+}
+
 function cameraErrorMessage(err: unknown): string {
   if (typeof window !== "undefined" && !window.isSecureContext) {
     return "The camera needs a secure (https://) connection. Open the deployed site, or use localhost on this device.";
@@ -56,7 +73,7 @@ export default function QrScannerClient({ events, defaultEventId }: Props) {
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [result, setResult] = useState<ScanResult | null>(null);
   const [pending, setPending] = useState(false);
-  const [online, setOnline] = useState(typeof navigator !== "undefined" ? navigator.onLine : true);
+  const online = useOnlineStatus();
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [eventId, setEventId] = useState(defaultEventId ?? events[0]?.id ?? "");
   const [action, setAction] = useState<Mode>("auto");
@@ -75,14 +92,6 @@ export default function QrScannerClient({ events, defaultEventId }: Props) {
   const busyRef = useRef(false);
   const lastScanRef = useRef<{ text: string; at: number } | null>(null);
 
-  // Online / offline tracking
-  useEffect(() => {
-    const on = () => setOnline(true);
-    const off = () => setOnline(false);
-    window.addEventListener("online", on);
-    window.addEventListener("offline", off);
-    return () => { window.removeEventListener("online", on); window.removeEventListener("offline", off); };
-  }, []);
 
   const playSound = useCallback((accepted: boolean) => {
     if (!settingsRef.current.soundEnabled || typeof AudioContext === "undefined") return;

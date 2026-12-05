@@ -72,33 +72,32 @@ function PassPanel({
   if (r.registrationStatus !== "registered") return null;
 
   if (!a?.time_in_at && r.event.allow_time_in) {
-    const opens = Date.parse(r.event.time_in_opens_at);
     const closes = Date.parse(r.event.time_in_closes_at);
     if (now >= closes) return null;
+    const ttlMinutes = Math.round(r.event.time_in_qr_ttl_seconds / 60);
+    // Shown as soon as the student is registered: the pass is issued then, and only becomes scannable
+    // (and starts its countdown) when time-in opens.
     return (
       <div className="rounded-2xl bg-[#f3f7f6] p-4 flex flex-col items-center gap-3 text-center">
         <p className="font-bold text-ink flex items-center gap-2"><LogIn className="w-4 h-4 text-brand-600" aria-hidden="true" /> Time-in pass</p>
-        {now < opens ? (
-          <p className="text-sm font-semibold text-[#8a4b06]">Time-in opens {fmt(r.event.time_in_opens_at)}. Come back then to get your QR.</p>
-        ) : (
-          <>
-            <div className="w-full">
-              <AttendancePass
-                registrationId={r.registrationId}
-                action="time_in"
-                initial={r.timeIn}
-                eventName={r.event.name}
-                attendeeName={attendeeName}
-                maskedStudentId={maskedStudentId}
-                section={r.section}
-                referenceCode={r.referenceCode}
-              />
-            </div>
-            <p className="text-xs text-[#4b6362]">
-              Generate it at the door. Valid for {Math.round(r.event.time_in_qr_ttl_seconds / 60)} minutes · time-in closes {fmt(r.event.time_in_closes_at)}.
-            </p>
-          </>
-        )}
+        <div className="w-full">
+          <AttendancePass
+            registrationId={r.registrationId}
+            action="time_in"
+            initial={r.timeIn}
+            eventName={r.event.name}
+            attendeeName={attendeeName}
+            maskedStudentId={maskedStudentId}
+            section={r.section}
+            referenceCode={r.referenceCode}
+            opensAt={r.event.time_in_opens_at}
+            opensLabel={fmt(r.event.time_in_opens_at)}
+            ttlMinutes={ttlMinutes}
+          />
+        </div>
+        <p className="text-xs text-[#4b6362]">
+          Show it at the door. Each QR is valid for {ttlMinutes} minutes and renews automatically · time-in closes {fmt(r.event.time_in_closes_at)}.
+        </p>
       </div>
     );
   }
@@ -127,7 +126,7 @@ function PassPanel({
               />
             </div>
             <p className="text-xs text-[#4b6362]">
-              Generate it when you&apos;re ready to leave. Valid for {Math.round(r.event.time_out_qr_ttl_seconds / 60)} minutes · time-out closes {fmt(r.timeOutWindow.closes)}.
+              Show it when you&apos;re leaving. Each QR is valid for {Math.round(r.event.time_out_qr_ttl_seconds / 60)} minutes and renews automatically · time-out closes {fmt(r.timeOutWindow.closes)}.
             </p>
           </>
         )}
@@ -197,7 +196,9 @@ export default async function StudentDashboardPage({
 }: {
   searchParams: Promise<{ error?: string; registered?: string; regError?: string; register?: string; welcome?: string }>;
 }) {
-  const [student, { error, registered, regError, register, welcome }] = await Promise.all([requireStudentPage(), searchParams]);
+  const { error, registered, regError, register, welcome } = await searchParams;
+  // Unfinished registration goes to onboarding first, keeping the event to register for.
+  const student = await requireStudentPage(register);
   // Independent reads in one parallel batch (indexed: registrations_linked_profile_idx, events_status_starts_idx, qr_registration_idx).
   const [data, profile, openEvents] = await Promise.all([
     getStudentDashboard(student.profileId),
@@ -208,13 +209,16 @@ export default async function StudentDashboardPage({
   const now = new Date().getTime();
   const verdicts = data.records.map((r) => verdict(r, now).key);
   const count = (k: VerdictKey) => verdicts.filter((v) => v === k).length;
-  const firstName = (profile?.fullName ?? data.fullName ?? student.displayName ?? "").split(" ")[0];
+  const firstName = (profile?.fullName ?? data.fullName ?? "").split(" ")[0];
 
   const current = data.records
     .filter((r) => now < Date.parse(r.event.ends_at) + 2 * 3600_000 && r.registrationStatus === "registered")
     .sort((a, b) => a.event.starts_at.localeCompare(b.event.starts_at));
   const past = data.records.filter((r) => !current.includes(r));
-  const showingQr = current.some((r) => r.timeIn || r.timeOut || (r.attendance?.time_in_at && !r.attendance.time_out_at));
+  // Refresh fast only while a pass can actually be scanned (an early time-in pass waits for time-in to open).
+  const showingQr = current.some(
+    (r) => (r.timeIn && now >= Date.parse(r.event.time_in_opens_at)) || r.timeOut || (r.attendance?.time_in_at && !r.attendance.time_out_at),
+  );
 
   return (
     <div className="min-h-dvh flex flex-col">
@@ -299,8 +303,6 @@ export default async function StudentDashboardPage({
             <p className="text-xs text-[#4b6362]">Needs attention</p>
           </div>
         </section>
-
-        {!profile && <ProfileForm initial={null} open />}
 
         {current.length > 0 && (
           <section aria-labelledby="current" className="flex flex-col gap-3">

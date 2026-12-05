@@ -60,8 +60,8 @@ export async function claimAction(_prev: ClaimState, formData: FormData): Promis
 
 /** One tap: register for an event with the saved profile, then show the new QR pass. */
 export async function quickRegisterAction(formData: FormData) {
-  const student = await requireStudentPage();
   const eventId = String(formData.get("eventId") ?? "");
+  const student = await requireStudentPage(eventId);
   if (!/^[0-9a-f-]{36}$/i.test(eventId)) redirect("/me?regError=" + encodeURIComponent("That event couldn't be found."));
   if (!(await checkRateLimit("register", `student:${student.profileId}`, true))) {
     redirect("/me?regError=" + encodeURIComponent(message("RATE_LIMITED")));
@@ -76,14 +76,20 @@ export type ProfileState = { ok: boolean; message?: string; fields?: Record<stri
 
 export async function saveProfileAction(_prev: ProfileState, formData: FormData): Promise<ProfileState> {
   const student = await requireStudentPage();
+  const optional = (k: string) => (typeof formData.get(k) === "string" ? String(formData.get(k)) : undefined);
+  // Name and student ID are locked: the form doesn't send them, and the service rejects any attempt to change them.
+  // The year level isn't read from the form either: the service derives it from the validated section.
   const r = await updateStudentProfile(student.profileId, {
-    fullName: String(formData.get("fullName") ?? ""),
-    studentId: String(formData.get("studentId") ?? ""),
+    fullName: optional("fullName"),
+    studentId: optional("studentId"),
     section: String(formData.get("section") ?? ""),
-    yearLevel: String(formData.get("yearLevel") ?? ""),
     department: String(formData.get("department") ?? ""),
   });
-  if (!r.ok) return { ok: false, fields: r.fields, message: r.fields.form?.[0] ?? "Please fix the highlighted fields." };
+  if (!r.ok) {
+    // Locked-field errors have no input on the form, so surface them as the message.
+    const message = r.fields.form?.[0] ?? r.fields.studentId?.[0] ?? r.fields.fullName?.[0] ?? "Please fix the highlighted fields.";
+    return { ok: false, fields: r.fields, message };
+  }
   revalidatePath("/me");
   return { ok: true, message: "Details saved." };
 }

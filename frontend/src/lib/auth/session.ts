@@ -10,32 +10,55 @@ export interface SessionProfile {
   profileId: string;
   authUserId: string;
   email: string | null;
+  /** Staff only: student profiles keep no plaintext name (see getAuthDisplayName). */
   displayName: string | null;
   role: Role;
+  /** Student registration finished: name, student ID and its lookup digest are all saved. */
+  profileComplete: boolean;
 }
 
-/** The user the proxy verified for this request, else verify with Supabase Auth here. */
+type ProfileRow = {
+  id: string;
+  role: Role;
+  display_name: string | null;
+  full_name_encrypted: string | null;
+  student_id_encrypted: string | null;
+  student_id_digest: string | null;
+};
+
+/** The one rule for "this student finished registration" (onboarding + Data Privacy consent). */
+export function isProfileComplete(p: Pick<ProfileRow, "full_name_encrypted" | "student_id_encrypted" | "student_id_digest">): boolean {
+  return Boolean(p.full_name_encrypted && p.student_id_encrypted && p.student_id_digest);
+}
+
+/** Where an incomplete student finishes registration, keeping the event they came for. */
+export function onboardingPath(eventId?: string | null): string {
+  return eventId && /^[0-9a-f-]{36}$/i.test(eventId) ? `/student/onboarding?event=${eventId}` : "/student/onboarding";
+}
+
+/** The user the proxy verified for this request, else verify the session's JWT here (getClaims). */
 async function getVerifiedUser(): Promise<VerifiedUser | null> {
   const forwarded = readVerifiedUser((await headers()).get(VERIFIED_USER_HEADER));
   if (forwarded) return forwarded;
   const supabase = await createClient();
-  const { data, error } = await supabase.auth.getUser();
-  if (error || !data.user) return null;
-  return { id: data.user.id, email: data.user.email ?? null };
+  const { data, error } = await supabase.auth.getClaims();
+  const claims = data?.claims;
+  if (error || !claims?.sub) return null;
+  return { id: claims.sub, email: typeof claims.email === "string" ? claims.email : null };
 }
 
 /**
- * Resolve the current user from the verified Supabase session (getUser() validates the
- * JWT with Supabase Auth, in the proxy or here) and load the role from the database — never from the client.
+ * Resolve the current user from the verified Supabase session (getClaims() verifies the
+ * JWT signature, in the proxy or here) and load the role from the database — never from the client.
  */
 export const getSessionProfile = cache(async (): Promise<SessionProfile | null> => {
   const user = await getVerifiedUser();
   if (!user) return null;
   const { data: profile } = await createAdminClient()
     .from("profiles")
-    .select("id, role, display_name")
+    .select("id, role, display_name, full_name_encrypted, student_id_encrypted, student_id_digest")
     .eq("auth_user_id", user.id)
-    .maybeSingle<{ id: string; role: Role; display_name: string | null }>();
+    .maybeSingle<ProfileRow>();
   if (!profile) return null;
   return {
     profileId: profile.id,
@@ -43,7 +66,21 @@ export const getSessionProfile = cache(async (): Promise<SessionProfile | null> 
     email: user.email,
     displayName: profile.display_name,
     role: profile.role,
+    profileComplete: isProfileComplete(profile),
   };
+});
+
+/**
+ * The signed-in user's name from their own auth metadata (Google sends full_name / name).
+ * Student names are never copied into profiles.display_name in plaintext: read them here only when
+ * needed (onboarding), then store them encrypted. Read from the verified access token (getClaims).
+ */
+export const getAuthDisplayName = cache(async (): Promise<string | null> => {
+  const { data, error } = await (await createClient()).auth.getClaims();
+  if (error || !data?.claims) return null;
+  const meta = (data.claims.user_metadata ?? {}) as Record<string, unknown>;
+  const name = [meta.display_name, meta.full_name, meta.name].find((v): v is string => typeof v === "string" && v.trim() !== "");
+  return name ?? null;
 });
 
 export class AuthError extends Error {
@@ -69,10 +106,21 @@ export async function requirePagePermission(permission: Permission): Promise<Ses
   return p;
 }
 
-/** For student pages: signed-in students only; staff are sent to the admin dashboard. */
-export async function requireStudentPage(): Promise<SessionProfile> {
+/** Signed-in students only (registration may be unfinished); staff are sent to the admin dashboard. */
+export async function requireSignedInStudent(): Promise<SessionProfile> {
   const p = await getSessionProfile();
   if (!p) redirect("/student/login");
   if (isStaffRole(p.role)) redirect("/admin");
+  return p;
+}
+
+/**
+ * For student pages and actions: signed-in students who finished registration. Anyone else with an
+ * unfinished profile is sent to onboarding first (keeping `eventId`), so no pass, registration or
+ * claim can happen without a bound student ID and Data Privacy consent.
+ */
+export async function requireStudentPage(eventId?: string | null): Promise<SessionProfile> {
+  const p = await requireSignedInStudent();
+  if (!p.profileComplete) redirect(onboardingPath(eventId));
   return p;
 }

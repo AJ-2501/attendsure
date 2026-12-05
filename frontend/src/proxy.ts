@@ -30,6 +30,10 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next({ request: { headers } });
   };
 
+  // The OAuth callback creates a brand-new session itself (exchangeCodeForSession): verifying
+  // whatever older session the browser still holds would only delay it.
+  if (pathname === "/auth/callback") return forward();
+
   // Anonymous visitors have no session to refresh: skip the round-trip.
   const authCookies = request.cookies.getAll().filter((c) => c.name.startsWith("sb-"));
   if (authCookies.length === 0) return forward();
@@ -46,14 +50,18 @@ export async function proxy(request: NextRequest) {
   });
 
   try {
-    const { data, error } = await supabase.auth.getUser();
+    // getClaims() refreshes an expiring session (rotated cookies land in setAll above), then verifies the
+    // access token's signature locally against the project's cached JWKS: no Auth round trip per request.
+    // Projects still on a shared HS256 secret fall back to a getUser() call inside getClaims().
+    const { data, error } = await supabase.auth.getClaims();
     // A dead session (e.g. the account was deleted): clear its cookies so it stops failing on every request.
     if (error && /refresh token|session.*(missing|not found)|user.*not found/i.test(error.message)) {
       const response = forward();
       authCookies.forEach((c) => response.cookies.delete(c.name));
       return response;
     }
-    const response = forward(data.user ?? undefined);
+    const claims = data?.claims;
+    const response = forward(claims?.sub ? { id: claims.sub, email: typeof claims.email === "string" ? claims.email : null } : undefined);
     refreshed.forEach(({ name, value, options }) => response.cookies.set(name, value, options));
     return response;
   } catch {

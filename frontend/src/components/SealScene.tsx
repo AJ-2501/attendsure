@@ -172,7 +172,7 @@ export default function SealScene({ className }: { className?: string }) {
       scene.add(new THREE.Points(dustGeo, dustMat));
 
       // ── Fit the seal to ~64% of the frame: room for the swing, the float and the
-      //    corner chips (QR ready / Checked in) without them covering the artwork ──
+      //    corner chips (QR ready / Timed in) without them covering the artwork ──
       const extent = (R + RIM_T) * 2 * 1.5;
       function resize() {
         const w = host!.clientWidth;
