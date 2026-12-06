@@ -10,7 +10,6 @@ export default async function AdminLoginPage({ searchParams }: { searchParams: P
   return (
     <AuthShell role="admin" title="Admin sign in" subtitle="For Coordinators, Instructors, Officers.">
       <SignInForm
-        expect="staff"
         redirectTo="/admin"
         next={next}
         initialError={error === "not_staff" ? INVALID_CREDENTIALS_MESSAGE : null}

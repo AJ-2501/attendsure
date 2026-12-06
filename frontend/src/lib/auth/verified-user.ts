@@ -1,8 +1,8 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 /**
- * Hand-off from the proxy to the render: the proxy already verifies the session with
- * Supabase Auth (getUser) on every request, so it forwards the verified user on an internal
+ * Hand-off from the proxy to the render: the proxy already verifies the session
+ * (getClaims: the access token's signature) on every request, so it forwards the verified user on an internal
  * request header and getSessionProfile() skips a second remote verification.
  *
  * The header is HMAC-signed with a server-only secret and short-lived, and the proxy strips

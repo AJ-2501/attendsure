@@ -227,7 +227,26 @@ describe("POST /api/reports/export", () => {
 
     it("exports the whole event when no filters are sent", async () => {
       await post(VALID);
-      expect(query().filters).toEqual([["eq", "event_id", EVENT], ["order", "registered_at"]]);
+      expect(query().filters).toEqual([["eq", "event_id", EVENT], ["order", "registered_at"], ["order", "id"], ["range", 0, 999]]);
     });
+  });
+
+  it("reads every page of a large event instead of stopping at PostgREST's 1000-row limit", async () => {
+    const page = (n: number) => Array.from({ length: n }, (_, i) => ({ ...REG, id: `r${i}`, reference_code: `SA-AAAA-${String(i).padStart(4, "0")}` }));
+    // 1000 + 1000 + 500 rows: the export must ask for three ranges and hold all 2500 rows.
+    resolve = (c) => {
+      if (c.table !== "registrations") return {};
+      const range = c.filters.find(([name]) => name === "range") as [string, number, number] | undefined;
+      const from = range?.[1] ?? 0;
+      return { data: page(from >= 2000 ? 500 : 1000) };
+    };
+    const res = await post(VALID);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("X-Row-Count")).toBe("2500");
+    expect(registrationReads().map((c) => c.filters.find(([n]) => n === "range"))).toEqual([
+      ["range", 0, 999],
+      ["range", 1000, 1999],
+      ["range", 2000, 2999],
+    ]);
   });
 });

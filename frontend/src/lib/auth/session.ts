@@ -17,17 +17,20 @@ export interface SessionProfile {
   profileComplete: boolean;
 }
 
-type ProfileRow = {
+export type SessionProfileRow = {
   id: string;
   role: Role;
   display_name: string | null;
   full_name_encrypted: string | null;
   student_id_encrypted: string | null;
   student_id_digest: string | null;
+  section: string | null;
+  year_level: string | null;
+  department: string | null;
 };
 
 /** The one rule for "this student finished registration" (onboarding + Data Privacy consent). */
-export function isProfileComplete(p: Pick<ProfileRow, "full_name_encrypted" | "student_id_encrypted" | "student_id_digest">): boolean {
+export function isProfileComplete(p: Pick<SessionProfileRow, "full_name_encrypted" | "student_id_encrypted" | "student_id_digest">): boolean {
   return Boolean(p.full_name_encrypted && p.student_id_encrypted && p.student_id_digest);
 }
 
@@ -48,6 +51,18 @@ async function getVerifiedUser(): Promise<VerifiedUser | null> {
 }
 
 /**
+ * The full profile row behind each session object. The session check reads the whole row once, so the
+ * student's saved details (one-tap registration, onboarding, /me) come from it instead of a second
+ * profiles query. Kept off the object itself: it holds the encrypted fields and must never be serialized.
+ */
+const sessionRows = new WeakMap<SessionProfile, SessionProfileRow>();
+
+/** The profile row read with this session (null for a session object from elsewhere, e.g. a test). */
+export function sessionProfileRow(session: SessionProfile): SessionProfileRow | null {
+  return sessionRows.get(session) ?? null;
+}
+
+/**
  * Resolve the current user from the verified Supabase session (getClaims() verifies the
  * JWT signature, in the proxy or here) and load the role from the database — never from the client.
  */
@@ -56,11 +71,11 @@ export const getSessionProfile = cache(async (): Promise<SessionProfile | null> 
   if (!user) return null;
   const { data: profile } = await createAdminClient()
     .from("profiles")
-    .select("id, role, display_name, full_name_encrypted, student_id_encrypted, student_id_digest")
+    .select("id, role, display_name, full_name_encrypted, student_id_encrypted, student_id_digest, section, year_level, department")
     .eq("auth_user_id", user.id)
-    .maybeSingle<ProfileRow>();
+    .maybeSingle<SessionProfileRow>();
   if (!profile) return null;
-  return {
+  const session: SessionProfile = {
     profileId: profile.id,
     authUserId: user.id,
     email: user.email,
@@ -68,6 +83,8 @@ export const getSessionProfile = cache(async (): Promise<SessionProfile | null> 
     role: profile.role,
     profileComplete: isProfileComplete(profile),
   };
+  sessionRows.set(session, profile);
+  return session;
 });
 
 /**

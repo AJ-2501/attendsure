@@ -9,6 +9,10 @@ export interface ExportQrOptions {
   section?: string;
   referenceCode?: string;
   expiresAt?: string | null;
+  /** When the pass becomes scannable, if that is still ahead (a time-in pass issued before time-in opens). */
+  notBefore?: string | null;
+  /** Event time zone, so the printed times match the event and say which zone they are in. */
+  timezone?: string;
 }
 
 export type ExportResult =
@@ -34,6 +38,8 @@ export async function exportQrToPhotos(options: ExportQrOptions): Promise<Export
     section,
     referenceCode,
     expiresAt,
+    notBefore,
+    timezone,
   } = options;
 
   try {
@@ -177,17 +183,39 @@ export async function exportQrToPhotos(options: ExportQrOptions): Promise<Export
     ctx.save();
     ctx.textAlign = "center";
 
-    // Ready to scan note
-    ctx.fillStyle = isTimeIn ? "#0f766e" : "#059669";
+    // Ready to scan note: an early pass says when it starts working instead of claiming it is ready.
+    const fmt = (iso: string, opts: Intl.DateTimeFormatOptions) => {
+      try {
+        return new Intl.DateTimeFormat("en-PH", { timeZone: timezone, ...opts }).format(new Date(iso));
+      } catch {
+        return new Date(iso).toLocaleString();
+      }
+    };
+    const zone = (iso: string) => {
+      try {
+        return new Intl.DateTimeFormat("en-US", { timeZone: timezone, timeZoneName: "short" }).formatToParts(new Date(iso)).find((p) => p.type === "timeZoneName")?.value ?? "";
+      } catch {
+        return "";
+      }
+    };
+    const early = notBefore && Date.parse(notBefore) > Date.now();
+    ctx.fillStyle = early ? "#8a4b06" : isTimeIn ? "#0f766e" : "#059669";
     ctx.font = "bold 18px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
-    ctx.fillText("READY TO SCAN · TURN UP BRIGHTNESS", width / 2, qrY + qrSize + 48);
+    ctx.fillText(
+      early ? `SCANNABLE FROM ${fmt(notBefore, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).toUpperCase()}` : "READY TO SCAN · TURN UP BRIGHTNESS",
+      width / 2,
+      qrY + qrSize + 48,
+    );
 
     // Expiry or instruction note
     ctx.fillStyle = "#64748b";
     ctx.font = "14px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
     if (expiresAt) {
-      const expDate = new Date(expiresAt);
-      ctx.fillText(`Expires: ${expDate.toLocaleTimeString()} (${expDate.toLocaleDateString()})`, width / 2, qrY + qrSize + 76);
+      ctx.fillText(
+        `Expires ${fmt(expiresAt, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })} ${zone(expiresAt)}`.trim(),
+        width / 2,
+        qrY + qrSize + 76,
+      );
     } else {
       ctx.fillText("Official digital pass. Keep this photo ready at the entrance.", width / 2, qrY + qrSize + 76);
     }

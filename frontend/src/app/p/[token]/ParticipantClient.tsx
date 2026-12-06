@@ -1,5 +1,6 @@
 "use client";
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useRouter } from "next/navigation";
 import { formatInZone, timeOutWindow } from "@/lib/time";
 import { ACTION_LABEL } from "@/lib/messages";
 import { QrCode, Clock, CheckCircle, CalendarDays, MapPin, Loader2, LogIn, LogOut, ChevronLeft } from "lucide-react";
@@ -147,6 +148,16 @@ function QrDisplay({
     return () => clearInterval(id);
   }, [expiresAt]);
 
+  // An expired pass renews itself (once per pass) while the page is visible, like the dashboard does;
+  // the button below stays as the fallback if that fails.
+  const autoRenewedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!expired || !onRegenerate || regenerating || autoRenewedFor.current === token) return;
+    if (document.visibilityState !== "visible") return;
+    autoRenewedFor.current = token;
+    onRegenerate();
+  }, [expired, onRegenerate, regenerating, token]);
+
   const textColor = color === "blue" ? "text-brand-700" : "text-success-700";
 
   return (
@@ -193,6 +204,8 @@ function QrDisplay({
             section={section}
             referenceCode={referenceCode}
             expiresAt={expiresAt}
+            notBefore={notBefore?.at}
+            timezone={timezone}
             className="w-full sm:w-auto"
           />
         </div>
@@ -223,6 +236,18 @@ export default function ParticipantClient({ data, accessToken, back }: { data: P
   useEffect(() => {
     preloadQrLibrary();
   }, []);
+
+  // This page is opened by its private link (no signed-in session, so no Realtime): re-check attendance every
+  // 5 s while a pass is on screen and the tab is visible, so a scan shows up without a reload.
+  const router = useRouter();
+  const waiting = data.registrationStatus === "registered" && data.attendance.timeOutAt === null;
+  useEffect(() => {
+    if (!waiting) return;
+    const id = setInterval(() => {
+      if (document.visibilityState === "visible") router.refresh();
+    }, 5_000);
+    return () => clearInterval(id);
+  }, [router, waiting]);
 
   const att = data.attendance;
   const ev = data.event;

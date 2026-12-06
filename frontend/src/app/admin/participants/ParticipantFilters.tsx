@@ -6,6 +6,7 @@ import { ChevronDown, Filter, Loader2, Search, X } from "lucide-react";
 import { DEPARTMENTS, YEAR_LEVELS, type Department, type YearLevel } from "@/lib/schemas";
 import {
   hasActiveFilters,
+  isStudentIdSearch,
   NO_PARTICIPANT_FILTERS,
   PARTICIPANT_STATUSES,
   participantsQuery,
@@ -16,6 +17,7 @@ import {
   STATUS_LABEL,
   type ParticipantFilterValues,
 } from "@/lib/participant-filters";
+import { sealParticipantSearchAction } from "./actions";
 
 interface Props {
   events: { id: string; name: string }[];
@@ -25,6 +27,8 @@ interface Props {
   yearLevel: YearLevel | "";
   section: string;
   status: string;
+  /** The URL held a sealed student-ID search that has expired or was altered. */
+  searchExpired?: boolean;
 }
 
 const Chevron = () => (
@@ -35,7 +39,7 @@ const Chevron = () => (
  * Participant filters. Changes are staged here and only take effect on "Apply filters" (or Enter),
  * so an admin can set several filters at once; "Clear" resets and applies straight away.
  */
-export default function ParticipantFilters({ events, activeEventId, q, department, yearLevel, section, status }: Props) {
+export default function ParticipantFilters({ events, activeEventId, q, department, yearLevel, section, status, searchExpired = false }: Props) {
   const router = useRouter();
   const pathname = usePathname();
   const [pending, startTransition] = useTransition();
@@ -46,6 +50,7 @@ export default function ParticipantFilters({ events, activeEventId, q, departmen
   const [yearLevelFilter, setYearLevelFilter] = useState<YearLevel | "">(yearLevel);
   const [sectionFilter, setSectionFilter] = useState(section);
   const [statusFilter, setStatusFilter] = useState(status);
+  const [searchError, setSearchError] = useState("");
 
   const applied: ParticipantFilterValues = { q, department, yearLevel, section, status };
   const staged: ParticipantFilterValues = {
@@ -60,9 +65,21 @@ export default function ParticipantFilters({ events, activeEventId, q, departmen
   const canClear = hasActiveFilters(applied) || hasActiveFilters(staged);
 
   function go(eventId: string, f: ParticipantFilterValues) {
+    setSearchError("");
     // Every new filter set starts at page 1.
-    startTransition(() => {
-      router.push(`${pathname}?${participantsQuery(eventId, f)}`);
+    startTransition(async () => {
+      // A student ID is sent to the server in a POST body and comes back sealed, so the ID itself
+      // never reaches the address bar, browser history or request logs.
+      let sealed: string | undefined;
+      if (isStudentIdSearch(f.q)) {
+        const res = await sealParticipantSearchAction(f.q);
+        if (!res.ok) {
+          setSearchError(res.error);
+          return;
+        }
+        sealed = res.token;
+      }
+      router.push(`${pathname}?${participantsQuery(eventId, f, 1, sealed)}`);
     });
   }
 
@@ -106,8 +123,15 @@ export default function ParticipantFilters({ events, activeEventId, q, departmen
             placeholder="Reference code or Student ID"
             className="input pl-9"
             enterKeyHint="search"
+            aria-invalid={searchError ? true : undefined}
+            aria-describedby={searchError || searchExpired ? "f-q-note" : undefined}
           />
         </div>
+        {(searchError || searchExpired) && (
+          <p id="f-q-note" role="alert" className="mt-1 text-xs font-semibold text-danger-600">
+            {searchError || "That student ID search has expired. Search again."}
+          </p>
+        )}
       </div>
       <div className="col-span-2 lg:col-span-3 flex gap-2">
         <button

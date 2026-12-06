@@ -1,10 +1,11 @@
 "use server";
-import { getAuthDisplayName, getSessionProfile } from "@/lib/auth/session";
+import { getAuthDisplayName, getSessionProfile, sessionProfileRow } from "@/lib/auth/session";
 import { isStaffRole } from "@/lib/auth/permissions";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { safeNext } from "@/lib/safe-next";
 import { resolveLegacyDepartment, studentDetailsSchema, verifiedGoogleName } from "@/lib/schemas";
 import { completeStudentRegistration, registerFromProfile } from "@/lib/services/students";
+import { getEventById } from "@/lib/services/events";
 
 export type OnboardingResult =
   | { ok: true; redirectTo: string }
@@ -29,7 +30,12 @@ export async function completeOnboardingAction(raw: unknown): Promise<Onboarding
   if (session.profileComplete) return { ok: true, redirectTo: eventId ? `/me?register=${eventId}` : (next ?? "/me") };
 
   // The name comes from the signed-in Google account itself (never a plaintext DB column); saved encrypted below.
-  const [allowed, authName] = await Promise.all([checkRateLimit("onboarding", session.profileId, true), getAuthDisplayName()]);
+  // The event to register for loads in the same batch (read-only; nothing is written before the rate limit).
+  const [allowed, authName, event] = await Promise.all([
+    checkRateLimit("onboarding", session.profileId, true),
+    getAuthDisplayName(),
+    eventId ? getEventById(eventId) : null,
+  ]);
   if (!allowed) return { ok: false, message: "Too many attempts. Please wait 15 minutes and try again." };
 
   const googleName = verifiedGoogleName(authName);
@@ -38,11 +44,18 @@ export async function completeOnboardingAction(raw: unknown): Promise<Onboarding
     return { ok: false, message: "Please check the highlighted fields.", fields: parsed.error.flatten().fieldErrors as Record<string, string[]> };
   }
 
-  const saved = await completeStudentRegistration(session.profileId, parsed.data, { nameSource: googleName ? "google" : "manual" });
+  // Registering for the event needs the saved details, so it runs right after the save, alongside the audit
+  // write, using the details just validated (no re-read of the profile).
+  const saved = await completeStudentRegistration(
+    session.profileId,
+    parsed.data,
+    { nameSource: googleName ? "google" : "manual", currentDigest: sessionProfileRow(session)?.student_id_digest },
+    eventId ? () => registerFromProfile(session.profileId, session.email, eventId, { profile: parsed.data, event }) : undefined,
+  );
   if (!saved.ok) return { ok: false, message: saved.fields.form?.[0] ?? "Please check the highlighted fields.", fields: saved.fields };
 
-  if (eventId) {
-    const reg = await registerFromProfile(session.profileId, session.email, eventId);
+  const reg = saved.afterSave;
+  if (reg) {
     return { ok: true, redirectTo: reg.ok ? `/me?registered=${encodeURIComponent(reg.referenceCode)}` : `/me?regError=${encodeURIComponent(reg.message)}` };
   }
   return { ok: true, redirectTo: next ?? "/me?welcome=1" };

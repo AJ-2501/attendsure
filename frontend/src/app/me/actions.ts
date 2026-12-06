@@ -4,7 +4,8 @@ import { revalidatePath } from "next/cache";
 import { requireStudentPage } from "@/lib/auth/session";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { claimRegistrationSchema } from "@/lib/schemas";
-import { claimRegistration, issueAttendancePass, registerFromProfile, reissuePassLink, updateStudentProfile } from "@/lib/services/students";
+import { claimRegistration, getOwnStudentProfile, issueAttendancePass, registerFromProfile, reissuePassLink, updateStudentProfile } from "@/lib/services/students";
+import { getEventById } from "@/lib/services/events";
 import { message } from "@/lib/messages";
 
 export async function openPass(formData: FormData) {
@@ -16,7 +17,7 @@ export async function openPass(formData: FormData) {
   redirect(`/p/${token}?from=me`);
 }
 
-export type AttendancePassResult = { ok: true; token: string; expiresAt: string } | { ok: false; error: string };
+export type AttendancePassResult = { ok: true; token: string; expiresAt: string; serverNow: number } | { ok: false; error: string };
 
 export async function requestAttendancePass(registrationId: string, action: "time_in" | "time_out"): Promise<AttendancePassResult> {
   const student = await requireStudentPage();
@@ -24,7 +25,7 @@ export async function requestAttendancePass(registrationId: string, action: "tim
   if (!(await checkRateLimit("passIssue", student.profileId, true))) return { ok: false, error: message("RATE_LIMITED") };
   const r = await issueAttendancePass(student.profileId, registrationId, action);
   if (!r.ok || !("token" in r) || !r.token || !r.expiresAt) return { ok: false, error: message(r.code) };
-  return { ok: true, token: r.token, expiresAt: r.expiresAt };
+  return { ok: true, token: r.token, expiresAt: r.expiresAt, serverNow: Date.now() };
 }
 
 export type ClaimState = { ok: boolean; message?: string; fields?: Record<string, string[]> } | null;
@@ -63,10 +64,15 @@ export async function quickRegisterAction(formData: FormData) {
   const eventId = String(formData.get("eventId") ?? "");
   const student = await requireStudentPage(eventId);
   if (!/^[0-9a-f-]{36}$/i.test(eventId)) redirect("/me?regError=" + encodeURIComponent("That event couldn't be found."));
-  if (!(await checkRateLimit("register", `student:${student.profileId}`, true))) {
-    redirect("/me?regError=" + encodeURIComponent(message("RATE_LIMITED")));
-  }
-  const r = await registerFromProfile(student.profileId, student.email, eventId);
+  // Independent reads in one parallel batch: the rate limit, the saved details (from the profile row the
+  // session check already read) and the event. Nothing is written until the rate limit passes.
+  const [allowed, profile, event] = await Promise.all([
+    checkRateLimit("register", `student:${student.profileId}`, true),
+    getOwnStudentProfile(student),
+    getEventById(eventId),
+  ]);
+  if (!allowed) redirect("/me?regError=" + encodeURIComponent(message("RATE_LIMITED")));
+  const r = await registerFromProfile(student.profileId, student.email, eventId, { profile, event });
   revalidatePath("/me");
   if (r.ok) redirect(`/me?registered=${encodeURIComponent(r.referenceCode)}`);
   redirect(`/me?regError=${encodeURIComponent(r.message)}${r.needsProfile ? "#my-details" : ""}`);

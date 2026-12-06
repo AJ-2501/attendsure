@@ -28,7 +28,8 @@ supabase db push
 ## Existing database (catching up)
 
 Paste `supabase/APPLY_ATTENDSURE_UPDATES.sql` into the SQL Editor and run it. It is safe to run
-more than once and runs as one transaction.
+more than once and runs as one transaction. It holds every migration after the first two except
+`20261206000014`, a one-off data fix you only need if old time-in passes show a stale expiry.
 
 ## Admin account
 

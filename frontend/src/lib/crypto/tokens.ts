@@ -8,9 +8,11 @@
  *   can re-derive the token to display it to the rightful participant, but a DB leak alone
  *   cannot produce valid tokens.
  * - Participant access tokens: 32 random bytes, only SHA-256 stored.
+ * - Sealed search terms: AES-256-GCM (key derived from STUDENT_ID_LOOKUP_KEY) so an admin's
+ *   student-ID search can ride in a URL without the ID itself landing in history or logs.
  */
 import "server-only";
-import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import { CryptoConfigError } from "./tdes";
 import { isReliablyScannable } from "./qr-check";
 
@@ -70,4 +72,34 @@ export function newReferenceCode(): string {
   let s = "";
   for (let i = 0; i < 8; i++) s += REF_ALPHABET[bytes[i] % REF_ALPHABET.length];
   return `SA-${s.slice(0, 4)}-${s.slice(4)}`;
+}
+
+const SEARCH_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
+
+function searchKey(): Buffer {
+  return Buffer.from(hkdfSync("sha256", secret("STUDENT_ID_LOOKUP_KEY"), "", "search:v1", 32));
+}
+
+/** Encrypts a search term into an opaque, expiring URL-safe token (fresh IV, so equal terms never repeat). */
+export function sealSearchTerm(term: string, now = Date.now()): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", searchKey(), iv);
+  const body = Buffer.concat([cipher.update(JSON.stringify({ t: term, e: now + SEARCH_TOKEN_TTL_MS }), "utf8"), cipher.final()]);
+  return Buffer.concat([iv, body, cipher.getAuthTag()]).toString("base64url");
+}
+
+/** The term inside a sealed token; null if it was tampered with, malformed or has expired. */
+export function openSearchTerm(token: string | null | undefined, now = Date.now()): string | null {
+  if (!token || token.length > 512 || !/^[A-Za-z0-9_-]+$/.test(token)) return null;
+  const buf = Buffer.from(token, "base64url");
+  if (buf.length < 12 + 16 + 1) return null;
+  try {
+    const decipher = createDecipheriv("aes-256-gcm", searchKey(), buf.subarray(0, 12));
+    decipher.setAuthTag(buf.subarray(-16));
+    const json = Buffer.concat([decipher.update(buf.subarray(12, -16)), decipher.final()]).toString("utf8");
+    const { t, e } = JSON.parse(json) as { t?: unknown; e?: unknown };
+    return typeof t === "string" && typeof e === "number" && e > now ? t : null;
+  } catch {
+    return null;
+  }
 }

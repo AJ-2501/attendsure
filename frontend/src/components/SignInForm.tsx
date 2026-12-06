@@ -4,29 +4,18 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { AlertTriangle, ArrowRight, Eye, EyeOff, Loader2, LockKeyhole, UserRound } from "lucide-react";
 import { signInSchema, type SignInInput } from "@/lib/schemas";
-import { createClient } from "@/lib/supabase/client";
-import { INVALID_CREDENTIALS_MESSAGE, staffEmailFromUsername } from "@/lib/auth/staff-username";
+import { INVALID_CREDENTIALS_MESSAGE, STAFF_LOGIN_RATE_LIMITED_MESSAGE } from "@/lib/auth/staff-username";
 import { safeNext } from "@/lib/safe-next";
 
-const STAFF_ROLES = ["super_admin", "event_admin", "scanner_staff"];
-
-function friendlyError(message: string) {
-  if (/invalid login|invalid credentials|email not confirmed|user not found/i.test(message)) {
-    return INVALID_CREDENTIALS_MESSAGE;
-  }
-  if (/rate|too many/i.test(message)) return "Too many attempts. Please wait a minute and try again.";
-  if (/fetch|network/i.test(message)) return "Can't reach the server. Check your connection.";
-  return INVALID_CREDENTIALS_MESSAGE;
-}
-
+/**
+ * Staff sign-in. The server (/api/auth/staff-login) does the sign-in, so it can lock out repeated attempts
+ * before Supabase Auth sees them and check the staff role itself; on success it sets the session cookies.
+ */
 export default function SignInForm({
-  expect,
   redirectTo,
   next,
   initialError = null,
 }: {
-  /** Which kind of account this page is for. Role mismatches return a generic credential error to prevent account enumeration. */
-  expect: "student" | "staff";
   redirectTo: string;
   next?: string | null;
   initialError?: string | null;
@@ -52,44 +41,35 @@ export default function SignInForm({
 
   async function onSubmit(values: SignInInput) {
     setFormError(null);
-    const supabase = createClient();
+    let res: Response;
     try {
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: staffEmailFromUsername(values.username),
-        password: values.password,
+      res = await fetch("/api/auth/staff-login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify(values),
       });
-      if (error || !data.user) {
-        showFormError(friendlyError(error?.message ?? ""));
-        return;
-      }
-      // Verify the account role matches this portal before navigating.
-      // Return a uniform "Incorrect username or password." on mismatch so credentials cannot be used to enumerate roles.
-      // The role is mirrored into app_metadata (not user-writable), so it arrives with the sign-in response;
-      // accounts not yet backfilled fall back to reading `profiles`. The server re-checks the role on every request.
-      let role = typeof data.user.app_metadata?.role === "string" ? data.user.app_metadata.role : null;
-      if (!role) {
-        const { data: profile } = await supabase
-          .from("profiles")
-          .select("role")
-          .eq("auth_user_id", data.user.id)
-          .maybeSingle<{ role: string }>();
-        role = profile?.role ?? null;
-      }
-      const isStaff = role ? STAFF_ROLES.includes(role) : null;
-      if (isStaff === null || isStaff !== (expect === "staff")) {
-        await supabase.auth.signOut();
-        showFormError(INVALID_CREDENTIALS_MESSAGE);
-        return;
-      }
-      // Hard navigation across the auth boundary: the client router cache may still hold a
-      // signed-out render of the destination (a redirect back to the sign-in page), which a
-      // soft router.replace() would reuse. A document load always renders with the new cookies.
-      window.location.replace(safeNext(next) ?? redirectTo);
-      // Keep the submit button in its busy state until the page unloads.
-      await new Promise<never>(() => {});
-    } catch (err) {
-      showFormError(friendlyError(err instanceof Error ? err.message : ""));
+    } catch {
+      showFormError("Can't reach the server. Check your connection.");
+      return;
     }
+    if (res.status === 429) {
+      // Locked out: the server's message says how long to wait.
+      const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+      showFormError(body?.error?.message ?? STAFF_LOGIN_RATE_LIMITED_MESSAGE);
+      return;
+    }
+    if (!res.ok) {
+      // Wrong password, unknown username and non-staff accounts all get the same message (no enumeration).
+      showFormError(INVALID_CREDENTIALS_MESSAGE);
+      return;
+    }
+    // Hard navigation across the auth boundary: the client router cache may still hold a
+    // signed-out render of the destination (a redirect back to the sign-in page), which a
+    // soft router.replace() would reuse. A document load always renders with the new cookies.
+    window.location.replace(safeNext(next) ?? redirectTo);
+    // Keep the submit button in its busy state until the page unloads.
+    await new Promise<never>(() => {});
   }
 
   const usernameField = register("username", {

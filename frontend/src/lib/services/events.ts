@@ -2,6 +2,7 @@ import "server-only";
 import { cache } from "react";
 import { unstable_cache } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/server";
+import { log } from "@/lib/logger";
 import type { AttendanceRow, EventRow, PublicEvent, RegistrationRow } from "@/lib/types";
 export type { PublicEvent };
 
@@ -81,11 +82,25 @@ export async function createEvent(parsed: EventParsed, profileId: string): Promi
     .select("id, status")
     .single<Pick<EventRow, "id" | "status">>();
   if (error) throw error;
+  // Creating an event is audited like editing and deleting one.
+  const { error: auditError } = await db.from("attendance_audit_logs").insert({
+    event_id: data.id,
+    actor_user_id: profileId,
+    action: "event.created",
+    metadata: { name: parsed.name, status: parsed.status },
+  });
+  if (auditError) log.error("event_audit_failed", { action: "event.created", message: auditError.message });
   return data;
 }
 
 export async function updateEvent(id: string, parsed: EventParsed, actorId: string): Promise<EventRow> {
   const db = createAdminClient();
+  // The pass settings before the edit decide whether issued passes need re-syncing below.
+  const { data: before } = await db
+    .from("events")
+    .select("time_in_opens_at, time_in_qr_ttl_seconds, time_out_qr_ttl_seconds")
+    .eq("id", id)
+    .maybeSingle<Pick<EventRow, "time_in_opens_at" | "time_in_qr_ttl_seconds" | "time_out_qr_ttl_seconds">>();
   const { data, error } = await db
     .from("events")
     .update({
@@ -118,40 +133,53 @@ export async function updateEvent(id: string, parsed: EventParsed, actorId: stri
     .single<EventRow>();
   if (error) throw error;
 
-  // Unused passes carry their expiry from when they were issued: re-derive it from the new settings, or a
-  // pass issued under an older time-in opening / longer validity keeps a stale window (e.g. ~600 min left).
+  // Unused passes carry their expiry from when they were issued: re-derive it when the pass settings change,
+  // or a pass issued under an older time-in opening / longer validity keeps a stale window (e.g. ~600 min left).
+  // Only then: re-saving an unrelated field (a typo in the description) must not restart every pass's validity.
   // Same rule as register_participant / issue_credential: time-in is valid from max(now, opening) for its TTL.
   const now = Date.now();
+  // Unknown previous settings (read failed): re-sync, as before this check existed.
+  const timeInChanged =
+    before?.time_in_opens_at == null ||
+    before.time_in_qr_ttl_seconds == null ||
+    Date.parse(before.time_in_opens_at) !== Date.parse(parsed.timeInOpensAt) ||
+    before.time_in_qr_ttl_seconds !== parsed.timeInQrTtlMinutes * 60;
+  const timeOutShortened = before?.time_out_qr_ttl_seconds == null || parsed.timeOutQrTtlMinutes * 60 < before.time_out_qr_ttl_seconds;
   const timeInExpiresAt = new Date(Math.max(now, Date.parse(parsed.timeInOpensAt)) + parsed.timeInQrTtlMinutes * 60_000).toISOString();
   // Time-out passes count from issue: only shorten ones that now outlive the new validity.
   const maxTimeOutExpiresAt = new Date(now + parsed.timeOutQrTtlMinutes * 60_000).toISOString();
 
   // Independent writes: run in parallel.
-  const [timeIn, timeOut] = await Promise.all([
-    db
-      .from("qr_credentials")
-      .update({ expires_at: timeInExpiresAt })
-      .eq("event_id", id)
-      .eq("action", "time_in")
-      .is("used_at", null)
-      .is("revoked_at", null),
-    db
-      .from("qr_credentials")
-      .update({ expires_at: maxTimeOutExpiresAt })
-      .eq("event_id", id)
-      .eq("action", "time_out")
-      .is("used_at", null)
-      .is("revoked_at", null)
-      .gt("expires_at", maxTimeOutExpiresAt),
+  const [timeIn, timeOut, audit] = await Promise.all([
+    timeInChanged
+      ? db
+          .from("qr_credentials")
+          .update({ expires_at: timeInExpiresAt })
+          .eq("event_id", id)
+          .eq("action", "time_in")
+          .is("used_at", null)
+          .is("revoked_at", null)
+      : { error: null },
+    timeOutShortened
+      ? db
+          .from("qr_credentials")
+          .update({ expires_at: maxTimeOutExpiresAt })
+          .eq("event_id", id)
+          .eq("action", "time_out")
+          .is("used_at", null)
+          .is("revoked_at", null)
+          .gt("expires_at", maxTimeOutExpiresAt)
+      : { error: null },
     db.from("attendance_audit_logs").insert({
       event_id: id,
       actor_user_id: actorId,
       action: "event.updated",
-      metadata: { name: parsed.name, status: parsed.status },
+      metadata: { name: parsed.name, status: parsed.status, passes_resynced: timeInChanged || timeOutShortened },
     }),
   ]);
   if (timeIn.error) throw timeIn.error;
   if (timeOut.error) throw timeOut.error;
+  if (audit.error) log.error("event_audit_failed", { action: "event.updated", message: audit.error.message });
   return data;
 }
 
@@ -172,17 +200,25 @@ export async function listParticipants(opts: {
   // participant_list_view flattens attendance onto each registration so the order holds across every page
   // (PostgREST can't order parents by an embedded column): Completed, Timed in, Not arrived, Cancelled;
   // within each, the most recent time-out / time-in / registration first.
-  const base = db
-    .from("participant_list_view")
-    .select(`${PARTICIPANT_COLUMNS}, time_in_at, time_out_at, attendance_status`, { count: "exact" })
-    .eq("event_id", opts.eventId);
-  const { data, count, error } = await applyParticipantFilters(base, filters, "attendance_status")
+  // A fresh builder per request: PostgREST builders are mutable, so one can't be reused for a second query.
+  const base = () =>
+    db
+      .from("participant_list_view")
+      .select(`${PARTICIPANT_COLUMNS}, time_in_at, time_out_at, attendance_status`, { count: "exact" })
+      .eq("event_id", opts.eventId);
+  const { data, count, error } = await applyParticipantFilters(base(), filters, "attendance_status")
     .order("status_rank", { ascending: true })
     .order("time_out_at", { ascending: false, nullsFirst: false })
     .order("time_in_at", { ascending: false, nullsFirst: false })
     .order("registered_at", { ascending: false })
     .range(from, from + opts.pageSize - 1)
     .returns<ParticipantViewRow[]>();
+  // A page past the end (stale link, or fewer rows after a filter change) is "416 range not satisfiable":
+  // show an empty page with the real total instead of crashing the whole page.
+  if (error?.code === "PGRST103") {
+    const { count: total } = await applyParticipantFilters(base(), filters, "attendance_status").range(0, 0).returns<ParticipantViewRow[]>();
+    return { rows: [], total: total ?? 0 };
+  }
   if (error) throw error;
   const rows = (data ?? []).map(({ time_in_at, time_out_at, attendance_status, ...reg }) => ({
     ...reg,
@@ -239,17 +275,15 @@ export async function countRegistrations(eventIds: string[]): Promise<Record<str
     return counts;
   }
 
-  const { data, error } = await db
-    .from("registrations")
-    .select("event_id")
-    .in("event_id", eventIds)
-    .eq("registration_status", "registered");
-
-  if (!error && data) {
-    for (const r of data) {
-      if (r.event_id) counts[r.event_id] = (counts[r.event_id] || 0) + 1;
-    }
-  }
+  // One exact count per event (head requests return no rows), in parallel: never capped by PostgREST's max-rows.
+  const results = await Promise.all(
+    eventIds.map((id) =>
+      db.from("registrations").select("id", { count: "exact", head: true }).eq("event_id", id).eq("registration_status", "registered"),
+    ),
+  );
+  results.forEach(({ count }, i) => {
+    counts[eventIds[i]] = count ?? 0;
+  });
   return counts;
 }
 
@@ -258,16 +292,24 @@ export async function countRegistrations(eventIds: string[]): Promise<Record<str
  * event in the database (inner join), so it can run in parallel with listPublishedEvents().
  */
 export async function countPublishedRegistrations(endsAfter: string): Promise<Record<string, number>> {
-  const { data, error } = await createAdminClient()
-    .from("registrations")
-    .select("event_id, events!inner(status, ends_at)")
-    .eq("registration_status", "registered")
-    .eq("events.status", "published")
-    .gte("events.ends_at", endsAfter)
-    .returns<{ event_id: string }[]>();
+  const db = createAdminClient();
+  // Rows come back at most 1000 per request (PostgREST max-rows): page until a short page so counts never cap.
+  const PAGE = 1000;
   const counts: Record<string, number> = {};
-  if (!error && data) for (const r of data) counts[r.event_id] = (counts[r.event_id] ?? 0) + 1;
-  return counts;
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await db
+      .from("registrations")
+      .select("id, event_id, events!inner(status, ends_at)")
+      .eq("registration_status", "registered")
+      .eq("events.status", "published")
+      .gte("events.ends_at", endsAfter)
+      .order("id")
+      .range(from, from + PAGE - 1)
+      .returns<{ event_id: string }[]>();
+    if (error || !data) return counts;
+    for (const r of data) counts[r.event_id] = (counts[r.event_id] ?? 0) + 1;
+    if (data.length < PAGE) return counts;
+  }
 }
 
 export type DeleteEventResult =

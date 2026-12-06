@@ -1,6 +1,7 @@
 import "server-only";
 import { cache } from "react";
 import { createAdminClient } from "@/lib/supabase/server";
+import { sessionProfileRow, type SessionProfile } from "@/lib/auth/session";
 import { FIELD, tdesDecrypt, tdesEncrypt } from "@/lib/crypto/tdes";
 import { deriveQrToken, newAccessToken, studentIdDigest } from "@/lib/crypto/tokens";
 import { normalizeName, normalizeStudentId, resolveLegacyDepartment, studentIdField, studentProfileUpdateSchema, type StudentDetails } from "@/lib/schemas";
@@ -262,25 +263,30 @@ export async function isStudentIdTaken(digest: string, exceptProfileId: string):
 export const STUDENT_ID_TAKEN_MESSAGE =
   "This Student ID is already linked to another Google account. If it's yours, contact the event organizer.";
 
-export type CompleteRegistrationResult = { ok: true } | { ok: false; fields: Record<string, string[]> };
+export type CompleteRegistrationResult<T = undefined> = { ok: true; afterSave?: T } | { ok: false; fields: Record<string, string[]> };
 
 /**
  * Onboarding, once per account: bind a student ID to this Google account (1-to-1, permanent), save the
  * encrypted details, and record it in the audit log. An account that already has a student ID digest
  * (e.g. from a claimed registration) must use that same ID.
  */
-export async function completeStudentRegistration(
+export async function completeStudentRegistration<T = undefined>(
   profileId: string,
   details: Omit<StudentDetails, "consent">,
-  meta: { nameSource: "google" | "manual" },
-): Promise<CompleteRegistrationResult> {
+  /** `currentDigest`: the account's student ID digest from the session's profile row; read here when omitted. */
+  meta: { nameSource: "google" | "manual"; currentDigest?: string | null },
+  /** Work that needs the saved details (registering for an event); runs alongside the audit write. */
+  afterSave?: () => Promise<T>,
+): Promise<CompleteRegistrationResult<T>> {
   const db = createAdminClient();
   const digest = studentIdDigest(details.studentId);
-  const [{ data: current, error }, taken] = await Promise.all([
-    db.from("profiles").select("student_id_digest").eq("id", profileId).maybeSingle<{ student_id_digest: string | null }>(),
+  const [current, taken] = await Promise.all([
+    meta.currentDigest !== undefined
+      ? { student_id_digest: meta.currentDigest }
+      : db.from("profiles").select("student_id_digest").eq("id", profileId).maybeSingle<{ student_id_digest: string | null }>().then((r) => (r.error ? null : r.data)),
     isStudentIdTaken(digest, profileId),
   ]);
-  if (error || !current) return { ok: false, fields: { form: ["Couldn't load your account. Please sign in again."] } };
+  if (!current) return { ok: false, fields: { form: ["Couldn't load your account. Please sign in again."] } };
   if (current.student_id_digest && current.student_id_digest !== digest) {
     return { ok: false, fields: { studentId: ["This account is already linked to a different Student ID. Use the ID from your earlier registration."] } };
   }
@@ -294,25 +300,22 @@ export async function completeStudentRegistration(
   }
 
   // Never store the student ID itself in the log; the profile row holds the (encrypted) binding.
-  const { error: auditError } = await db.from("attendance_audit_logs").insert({
-    actor_user_id: profileId,
-    action: "student.registered",
-    metadata: { name_source: meta.nameSource, had_digest: Boolean(current.student_id_digest) },
-  });
+  const [{ error: auditError }, after] = await Promise.all([
+    db.from("attendance_audit_logs").insert({
+      actor_user_id: profileId,
+      action: "student.registered",
+      metadata: { name_source: meta.nameSource, had_digest: Boolean(current.student_id_digest) },
+    }),
+    afterSave?.(),
+  ]);
   if (auditError) log.error("student_registered_audit_failed", { message: auditError.message });
-  return { ok: true };
+  return { ok: true, afterSave: after };
 }
 
 type ProfileRow = { full_name_encrypted: string | null; student_id_encrypted: string | null; section: string | null; year_level: string | null; department: string | null };
 
-/** Saved student details (decrypted server-side); null if the student has no saved profile yet. */
-export const getStudentProfile = cache(async (profileId: string): Promise<StudentProfile | null> => {
-  const { data, error } = await createAdminClient()
-    .from("profiles")
-    .select("full_name_encrypted, student_id_encrypted, section, year_level, department")
-    .eq("id", profileId)
-    .maybeSingle<ProfileRow>();
-  if (error || !data?.full_name_encrypted || !data.student_id_encrypted) return null;
+function decodeStudentProfile(data: ProfileRow | null): StudentProfile | null {
+  if (!data?.full_name_encrypted || !data.student_id_encrypted) return null;
   try {
     return {
       fullName: tdesDecrypt(data.full_name_encrypted, FIELD.profileName),
@@ -324,7 +327,26 @@ export const getStudentProfile = cache(async (profileId: string): Promise<Studen
   } catch {
     return null;
   }
+}
+
+/** Saved student details (decrypted server-side); null if the student has no saved profile yet. */
+export const getStudentProfile = cache(async (profileId: string): Promise<StudentProfile | null> => {
+  const { data, error } = await createAdminClient()
+    .from("profiles")
+    .select("full_name_encrypted, student_id_encrypted, section, year_level, department")
+    .eq("id", profileId)
+    .maybeSingle<ProfileRow>();
+  return error ? null : decodeStudentProfile(data);
 });
+
+/**
+ * The signed-in student's own saved details, decoded from the profile row the session check already
+ * read (no second profiles query). Falls back to a query when that row isn't available.
+ */
+export async function getOwnStudentProfile(session: SessionProfile): Promise<StudentProfile | null> {
+  const row = sessionProfileRow(session);
+  return row ? decodeStudentProfile(row) : getStudentProfile(session.profileId);
+}
 
 export type QuickRegisterResult =
   | { ok: true; referenceCode: string }
@@ -341,9 +363,18 @@ const FIELD_LABEL: Record<string, string> = {
   studentId: "Student ID", email: "Email", department: "College / department", yearLevel: "Year level & section", section: "Year level & section", fullName: "Name",
 };
 
-/** One-tap registration using the student's saved profile; links the registration to the account. */
-export async function registerFromProfile(profileId: string, accountEmail: string | null, eventId: string): Promise<QuickRegisterResult> {
-  const profile = await getStudentProfile(profileId);
+/**
+ * One-tap registration using the student's saved profile; links the registration to the account.
+ * `preloaded` passes the profile and event when the caller already has them (loaded in parallel with its
+ * own checks), so this costs only the registration RPC and the link.
+ */
+export async function registerFromProfile(
+  profileId: string,
+  accountEmail: string | null,
+  eventId: string,
+  preloaded: { profile?: StudentProfile | null; event?: EventRow | null } = {},
+): Promise<QuickRegisterResult> {
+  const profile = preloaded.profile !== undefined ? preloaded.profile : await getStudentProfile(profileId);
   if (!profile) return { ok: false, needsProfile: true, message: "Add your student details first." };
   const result = await registerParticipant({
     eventId,
@@ -354,7 +385,7 @@ export async function registerFromProfile(profileId: string, accountEmail: strin
     department: profile.department,
     email: accountEmail ?? "",
     consent: true,
-  });
+  }, preloaded.event);
   if (!result.ok) {
     if (result.code === "VALIDATION_ERROR") {
       const first = Object.entries(result.fields ?? {})[0];

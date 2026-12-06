@@ -23,3 +23,6 @@ export function usernameFromStaffEmail(email: string | null | undefined): string
 
 /** One message for every failed staff sign-in, so attempts can't reveal which usernames exist. */
 export const INVALID_CREDENTIALS_MESSAGE = "Incorrect username or password.";
+
+/** Shown when the server-side lockout blocks a sign-in (per username or per IP, 15-minute window). */
+export const STAFF_LOGIN_RATE_LIMITED_MESSAGE = "Too many sign-in attempts. Please wait 15 minutes and try again.";

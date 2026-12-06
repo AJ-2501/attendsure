@@ -6,8 +6,10 @@
 -- fails, nothing is changed.
 --
 -- Contains, in order: 20261019000003, 20261019000004, 20261019000005, 20261108000006, 20261108000007,
--- 20261108000008, 20261110000009, 20261112000010, 20261205000012, 20261206000013,
--- 20261206000015, 20261206000016.
+-- 20261108000008, 20261110000009, 20261112000010, 20261201000011, 20261205000012, 20261206000013,
+-- 20261206000015, 20261206000016, 20261206000017.
+-- Not included: 20261206000014 (a one-off data fix; run it on its own only if old time-in passes
+-- still show a stale expiry).
 -- =============================================================================
 begin;
 
@@ -246,6 +248,141 @@ update public.registrations
 update public.profiles
    set department = 'College of Nursing and Pharmacy'
  where lower(btrim(department)) = 'college of nursing';
+
+-- ----------------------------------------------------------------------------
+-- 20261201000011_time_in_qr_ttl.sql
+-- ----------------------------------------------------------------------------
+-- Time-in QR codes become short-lived like time-out ones: students generate
+-- them on demand during the time-in window, valid for time_in_qr_ttl_seconds.
+
+alter table public.events
+  add column if not exists time_in_qr_ttl_seconds integer not null default 900
+    check (time_in_qr_ttl_seconds between 60 and 86400);
+
+-- Registration no longer issues a non-expiring time-in credential.
+-- p_time_in_cred_id / p_time_in_token_hash are kept (unused) so existing callers keep working.
+create or replace function public.register_participant(
+  p_event_id uuid,
+  p_reference_code text,
+  p_access_token_hash text,
+  p_name_enc text,
+  p_student_id_enc text,
+  p_email_enc text,
+  p_lookup_digest text,
+  p_section text,
+  p_year_level text,
+  p_department text,
+  p_time_in_cred_id uuid,
+  p_time_in_token_hash text
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  ev public.events;
+  n int;
+  reg_id uuid;
+begin
+  select * into ev from public.events where id = p_event_id for update;
+  if not found or ev.status <> 'published' then
+    return jsonb_build_object('ok', false, 'code', 'EVENT_NOT_AVAILABLE');
+  end if;
+  if now() < ev.registration_opens_at or now() >= ev.registration_closes_at then
+    return jsonb_build_object('ok', false, 'code', 'REGISTRATION_CLOSED');
+  end if;
+  if exists (select 1 from public.registrations
+             where event_id = p_event_id and student_id_lookup_digest = p_lookup_digest) then
+    return jsonb_build_object('ok', false, 'code', 'DUPLICATE_REGISTRATION');
+  end if;
+  select count(*) into n from public.registrations
+   where event_id = p_event_id and registration_status = 'registered';
+  if n >= ev.capacity then
+    return jsonb_build_object('ok', false, 'code', 'EVENT_FULL');
+  end if;
+
+  insert into public.registrations(
+    event_id, reference_code, access_token_hash, participant_name_encrypted,
+    student_id_encrypted, email_encrypted, student_id_lookup_digest,
+    section, year_level, department)
+  values (p_event_id, p_reference_code, p_access_token_hash, p_name_enc,
+    p_student_id_enc, p_email_enc, p_lookup_digest,
+    p_section, p_year_level, p_department)
+  returning id into reg_id;
+
+  insert into public.attendance_records(registration_id, event_id) values (reg_id, p_event_id);
+
+  return jsonb_build_object('ok', true, 'code', 'REGISTERED', 'registration_id', reg_id);
+exception when unique_violation then
+  return jsonb_build_object('ok', false, 'code', 'DUPLICATE_REGISTRATION');
+end $$;
+
+-- p_self = true: participant self-service, only within the action's window.
+-- Both actions now expire after the event's per-action TTL.
+create or replace function public.issue_credential(
+  p_registration_id uuid,
+  p_action text,
+  p_cred_id uuid,
+  p_token_hash text,
+  p_issued_by uuid,
+  p_self boolean,
+  p_reason text default null
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  reg public.registrations;
+  ev public.events;
+  att public.attendance_records;
+  exp timestamptz;
+  revoked int;
+begin
+  select * into reg from public.registrations where id = p_registration_id for update;
+  if not found then return jsonb_build_object('ok', false, 'code', 'NOT_REGISTERED'); end if;
+  if reg.registration_status <> 'registered' then
+    return jsonb_build_object('ok', false, 'code', 'REGISTRATION_CANCELLED');
+  end if;
+  select * into ev from public.events where id = reg.event_id;
+  if ev.status = 'cancelled' then return jsonb_build_object('ok', false, 'code', 'EVENT_CANCELLED'); end if;
+  select * into att from public.attendance_records where registration_id = reg.id;
+
+  if p_action = 'time_in' then
+    if not ev.allow_time_in then return jsonb_build_object('ok', false, 'code', 'ACTION_DISABLED'); end if;
+    if att.time_in_at is not null then return jsonb_build_object('ok', false, 'code', 'ALREADY_TIMED_IN'); end if;
+    if p_self and (now() < ev.time_in_opens_at or now() >= ev.time_in_closes_at) then
+      return jsonb_build_object('ok', false, 'code', 'OUTSIDE_WINDOW');
+    end if;
+    exp := now() + make_interval(secs => ev.time_in_qr_ttl_seconds);
+  elsif p_action = 'time_out' then
+    if not ev.allow_time_out then return jsonb_build_object('ok', false, 'code', 'ACTION_DISABLED'); end if;
+    if att.time_in_at is null and ev.allow_time_in then
+      return jsonb_build_object('ok', false, 'code', 'NOT_TIMED_IN');
+    end if;
+    if att.time_out_at is not null then return jsonb_build_object('ok', false, 'code', 'ALREADY_TIMED_OUT'); end if;
+    if p_self and (now() < coalesce(ev.time_out_opens_at, ev.starts_at)
+                   or now() >= coalesce(ev.time_out_closes_at, ev.ends_at + interval '2 hours')) then
+      return jsonb_build_object('ok', false, 'code', 'OUTSIDE_WINDOW');
+    end if;
+    exp := now() + make_interval(secs => ev.time_out_qr_ttl_seconds);
+  else
+    return jsonb_build_object('ok', false, 'code', 'INVALID_ACTION');
+  end if;
+
+  update public.qr_credentials
+     set revoked_at = now(), revoked_reason = coalesce(p_reason, 'superseded')
+   where registration_id = reg.id and action = p_action and used_at is null and revoked_at is null;
+  get diagnostics revoked = row_count;
+
+  insert into public.qr_credentials(id, registration_id, event_id, action, token_hash, expires_at, issued_by)
+  values (p_cred_id, reg.id, reg.event_id, p_action, p_token_hash, exp, p_issued_by);
+
+  if not p_self then
+    insert into public.attendance_audit_logs(event_id, registration_id, actor_user_id, action, reason, metadata)
+    values (reg.event_id, reg.id, p_issued_by, 'credential.reissued', p_reason,
+            jsonb_build_object('credential_action', p_action, 'revoked_count', revoked, 'credential_id', p_cred_id));
+  end if;
+
+  return jsonb_build_object('ok', true, 'code', 'ISSUED', 'expires_at', exp, 'revoked_count', revoked);
+end $$;
+
+-- Retire time-in QRs issued at registration (they never expired, and may have been saved to photos).
+update public.qr_credentials
+   set expires_at = now()
+ where action = 'time_in' and expires_at is null and used_at is null and revoked_at is null;
 
 -- ----------------------------------------------------------------------------
 -- 20261205000012_private_student_display_name.sql
@@ -518,6 +655,21 @@ begin
    where role = 'student' and (department is null or lower(btrim(department)) = 'college of nursing and pharmacy');
   raise notice 'Departments still unresolved (section matches no college): % registrations, % student profiles', regs, profs;
 end $$;
+
+-- ----------------------------------------------------------------------------
+-- 20261206000017_drop_cancel_registration.sql
+-- ----------------------------------------------------------------------------
+-- AttendSure: registrations can't be cancelled; remove the unused cancel_registration function
+-- and the cancelled_reason column only it wrote to.
+-- Run after 20261206000016_backfill_legacy_department.sql. Safe to re-run.
+--
+-- Nothing in the app ever called it. Both signatures are dropped: the original
+-- (20261017000002) and a 4-argument version that may have been applied briefly.
+
+drop function if exists public.cancel_registration(uuid, uuid, text);
+drop function if exists public.cancel_registration(uuid, uuid, text, uuid);
+
+alter table public.registrations drop column if exists cancelled_reason;
 
 -- Make the API pick up the new columns and functions immediately.
 notify pgrst, 'reload schema';

@@ -64,6 +64,10 @@ OAuth client's authorized redirect URI stays the single Supabase URL
 In **Vercel → Project Settings → General**, set **Root Directory** to `frontend`, and add every
 variable from `frontend/.env.example` under **Environment Variables**.
 
+Functions run in Mumbai (`bom1`, set in `frontend/vercel.json`), next to the Supabase project
+(South Asia, Mumbai). Every page and action makes several Supabase calls, so a function in another
+region pays the distance on each one. If the Supabase project ever moves, change the region to match.
+
 ## Security notes
 
 - Never commit `.env.local` or any real key. Only `frontend/.env.example` (names, no values) is tracked.

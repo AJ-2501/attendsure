@@ -63,7 +63,6 @@ export default async function ParticipantDetailPage({ params }: Props) {
     ["Time In", formatInZone(att?.time_in_at, tz)],
     ["Time Out", formatInZone(att?.time_out_at, tz)],
   ];
-  if (reg.cancelled_reason) rows.push(["Cancellation Reason", reg.cancelled_reason]);
 
   return (
     <div className="space-y-6 animate-fade-up max-w-2xl">

@@ -5,51 +5,28 @@ import { requirePermission } from "@/lib/auth/session";
 import { describeCredential, processScan } from "@/lib/services/attendance";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { ACTION_LABEL, message } from "@/lib/messages";
-import { decryptIdentity } from "@/lib/services/registrations";
+import { scannerIdentity } from "@/lib/services/registrations";
 import { getEventById } from "@/lib/services/events";
-import { createAdminClient } from "@/lib/supabase/server";
 import { formatInZone, timeOutWindow } from "@/lib/time";
-import type { RegistrationRow } from "@/lib/types";
 
 export const runtime = "nodejs";
 
 export const POST = handle("scan", async (req: NextRequest) => {
   // Reading the body never waits on the auth round trip.
   const [staff, rawBody] = await Promise.all([requirePermission("scan.perform"), req.json()]);
-  const allowed = await checkRateLimit("scan", staff.profileId, false);
-  if (!allowed) return fail(429, "RATE_LIMITED", "Too many scan requests. Please slow down.");
-
   const body = scanRequestSchema.parse(rawBody);
 
-  // Auto mode needs the pass's own action first; an explicit mode records the scan
-  // and looks up the pass details (for clearer rejections) in parallel.
-  let cred: Awaited<ReturnType<typeof describeCredential>>;
-  let action: "time_in" | "time_out";
-  let result: Awaited<ReturnType<typeof processScan>>;
-  if (body.action === "auto") {
-    cred = await describeCredential(body.token);
-    action = cred?.action ?? "time_in";
-    result = await processScan(body.token, body.eventId, action, staff.profileId, body.idempotencyKey);
-  } else {
-    action = body.action;
-    [cred, result] = await Promise.all([
-      describeCredential(body.token),
-      processScan(body.token, body.eventId, action, staff.profileId, body.idempotencyKey),
-    ]);
-  }
+  // The rate limit and the pass lookup (action, event, holder) are independent reads: run them together.
+  // The lookup has no side effects, so nothing is recorded before the limit check passes.
+  const [allowed, cred] = await Promise.all([checkRateLimit("scan", staff.profileId, false), describeCredential(body.token)]);
+  if (!allowed) return fail(429, "RATE_LIMITED", "Too many scan requests. Please slow down.");
 
-  // Event window (for OUTSIDE_WINDOW) and the participant's identity load in parallel.
-  const [ev, reg] = await Promise.all([
-    result.code === "OUTSIDE_WINDOW" ? getEventById(body.eventId) : null,
-    result.registrationId
-      ? createAdminClient()
-          .from("registrations")
-          .select("participant_name_encrypted, student_id_encrypted")
-          .eq("id", result.registrationId)
-          .maybeSingle<Pick<RegistrationRow, "participant_name_encrypted" | "student_id_encrypted">>()
-          .then(({ data }) => data)
-      : null,
-  ]);
+  // Auto mode uses the action the pass was issued for.
+  const action: "time_in" | "time_out" = body.action === "auto" ? (cred?.action ?? "time_in") : body.action;
+  const result = await processScan(body.token, body.eventId, action, staff.profileId, body.idempotencyKey);
+
+  // The event window is only needed to explain OUTSIDE_WINDOW.
+  const ev = result.code === "OUTSIDE_WINDOW" ? await getEventById(body.eventId) : null;
 
   // Make rejections actionable for the person at the door.
   let msg = message(result.code);
@@ -65,13 +42,10 @@ export const POST = handle("scan", async (req: NextRequest) => {
     }
   }
 
-  // Resolve identity when we know the registration (staff already authenticated).
-  let identity: { fullName: string; studentId: string } | null = null;
-  if (reg) {
-    try {
-      identity = decryptIdentity(reg);
-    } catch {}
-  }
+  // Name + masked ID, only for a registration at the event being scanned (a pass from another event
+  // reveals nothing about its holder). Staff are already authenticated.
+  const holder = cred?.holder && result.registrationId === cred.registrationId ? cred.holder : null;
+  const identity = holder && holder.event_id === body.eventId ? scannerIdentity(holder) : null;
 
   return ok({
     code: result.code,

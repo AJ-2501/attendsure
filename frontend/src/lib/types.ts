@@ -46,7 +46,6 @@ export interface RegistrationRow {
   year_level: string | null;
   department: string | null;
   registration_status: "registered" | "cancelled";
-  cancelled_reason: string | null;
   registered_at: string;
 }
 

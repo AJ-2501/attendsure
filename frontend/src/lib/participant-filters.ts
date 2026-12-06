@@ -116,11 +116,19 @@ export function parseParticipantSearch(q: string | null | undefined): Participan
   return term ? { kind: "reference", term } : { kind: "noMatch" };
 }
 
-/** Query string for the participants (and reports) page; empty values (and page 1) are left out. */
-export function participantsQuery(eventId: string, f: ParticipantFilterValues, page = 1): string {
+/** True when `q` would be searched as a student ID (and so must never be written into a URL). */
+export const isStudentIdSearch = (q: string | null | undefined) => parseParticipantSearch(q)?.kind === "studentId";
+
+/**
+ * Query string for the participants (and reports) page; empty values (and page 1) are left out.
+ * A student-ID search is never put in the URL as text: it travels only as `sealedQ` (see
+ * sealSearchTerm), and is dropped when no sealed token is given.
+ */
+export function participantsQuery(eventId: string, f: ParticipantFilterValues, page = 1, sealedQ?: string): string {
   const sp = new URLSearchParams();
   if (eventId) sp.set("event", eventId);
-  if (f.q) sp.set("q", f.q);
+  if (f.q && !isStudentIdSearch(f.q)) sp.set("q", f.q);
+  else if (f.q && sealedQ) sp.set("qs", sealedQ);
   if (f.department) sp.set("department", f.department);
   if (f.yearLevel) sp.set("yearLevel", f.yearLevel);
   if (f.section) sp.set("section", f.section);

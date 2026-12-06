@@ -46,7 +46,13 @@ export function handle<A extends unknown[]>(name: string, fn: (...args: A) => Pr
   };
 }
 
+/**
+ * The caller's IP for per-IP rate limits. Prefers headers the hosting platform sets itself (Vercel writes
+ * x-vercel-forwarded-for and x-real-ip and overwrites any client-sent copy), and only then the first
+ * X-Forwarded-For hop, which a client can forge when the app runs without a trusted proxy in front.
+ */
 export function clientIp(req: Request): string {
-  const xf = req.headers.get("x-forwarded-for");
-  return (xf?.split(",")[0] ?? req.headers.get("x-real-ip") ?? "unknown").trim();
+  const h = req.headers;
+  const first = (v: string | null) => v?.split(",")[0]?.trim() || null;
+  return first(h.get("x-vercel-forwarded-for")) ?? first(h.get("x-real-ip")) ?? first(h.get("x-forwarded-for")) ?? "unknown";
 }

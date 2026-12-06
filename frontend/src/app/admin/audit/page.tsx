@@ -9,16 +9,20 @@ import Link from "next/link";
 export const metadata: Metadata = { title: "Audit Log" };
 
 export default async function AuditPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
-  const pageOf = (sp: Record<string, string | undefined>) => Math.max(1, Number(sp.page ?? 1));
+  const pageOf = (sp: Record<string, string | undefined>) => {
+    const n = Number.parseInt(sp.page ?? "1", 10);
+    return Number.isFinite(n) && n > 0 ? Math.min(n, 100_000) : 1;
+  };
+  const isUuid = (v: string | undefined): v is string => !!v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
   // Auth, the event list and (with ?event=) that event's log all load in one parallel batch.
   const [, sp, { events }, early] = await Promise.all([
     requirePagePermission("audit.view"),
     searchParams,
     listAllEvents(1, 50),
-    searchParams.then((sp) => (sp.event ? getAuditLog(sp.event, pageOf(sp), 25) : null)),
+    searchParams.then((sp) => (isUuid(sp.event) ? getAuditLog(sp.event, pageOf(sp), 25) : null)),
   ]);
   const page = pageOf(sp);
-  const eventId = sp.event ?? events[0]?.id ?? "";
+  const eventId = (isUuid(sp.event) ? sp.event : undefined) ?? events[0]?.id ?? "";
   const activeEvent = events.find((e) => e.id === eventId);
 
   const { rows, total } = early ?? (eventId ? await getAuditLog(eventId, page, 25) : { rows: [], total: 0 });

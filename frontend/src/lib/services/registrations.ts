@@ -3,7 +3,7 @@ import { cache } from "react";
 import { createAdminClient } from "@/lib/supabase/server";
 import { FIELD, tdesDecrypt, tdesEncrypt } from "@/lib/crypto/tdes";
 import { newAccessToken, newQrCredential, newReferenceCode, sha256Hex, studentIdDigest } from "@/lib/crypto/tokens";
-import { buildRegistrationSchema, normalizeStudentId, resolveLegacyDepartment, withFixedRules, type RegistrationRules } from "@/lib/schemas";
+import { buildRegistrationSchema, normalizeReferenceCode, normalizeStudentId, resolveLegacyDepartment, withFixedRules, type RegistrationRules } from "@/lib/schemas";
 import { serverEnv } from "@/lib/env";
 import type { AttendanceRow, CredentialRow, EventRow, RegistrationRow } from "@/lib/types";
 
@@ -24,12 +24,16 @@ export type RegisterResult =
  * validate -> eligibility -> HMAC lookup digest -> 3DES encrypt -> atomic RPC
  * (capacity lock, duplicate check, registration + attendance + time-in credential).
  */
-export async function registerParticipant(raw: unknown): Promise<RegisterResult> {
+export async function registerParticipant(raw: unknown, preloadedEvent?: EventRow | null): Promise<RegisterResult> {
   const db = createAdminClient();
   const eventId = typeof raw === "object" && raw && "eventId" in raw ? String((raw as { eventId: unknown }).eventId) : "";
   if (!/^[0-9a-f-]{36}$/i.test(eventId)) return { ok: false, code: "VALIDATION_ERROR", fields: { eventId: ["Select an event"] } };
 
-  const { data: event } = await db.from("events").select("*").eq("id", eventId).maybeSingle<EventRow>();
+  // A caller that already loaded the event (in parallel with its own checks) saves a round trip here.
+  const event =
+    preloadedEvent !== undefined && (preloadedEvent === null || preloadedEvent.id === eventId)
+      ? preloadedEvent
+      : (await db.from("events").select("*").eq("id", eventId).maybeSingle<EventRow>()).data;
   if (!event || event.status !== "published") return { ok: false, code: "EVENT_NOT_AVAILABLE" };
 
   const parsed = buildRegistrationSchema(rulesFor(event)).safeParse(resolveLegacyDepartment(raw));
@@ -108,6 +112,21 @@ export const getParticipantByAccessToken = cache(async (token: string): Promise<
   };
 });
 
+/**
+ * What the person at the door needs to confirm who is in front of them: the name and a masked student ID.
+ * Never the full student ID (that stays in the audited CSV export). Callers MUST have passed requirePermission.
+ */
+export function scannerIdentity(reg: Pick<RegistrationRow, "participant_name_encrypted" | "student_id_encrypted">): { fullName: string; maskedStudentId: string } | null {
+  try {
+    return {
+      fullName: tdesDecrypt(reg.participant_name_encrypted, FIELD.name),
+      maskedStudentId: maskStudentId(tdesDecrypt(reg.student_id_encrypted, FIELD.studentId)),
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** Staff-only decrypt helper (callers MUST have passed requirePermission). */
 export function decryptIdentity(reg: Pick<RegistrationRow, "participant_name_encrypted" | "student_id_encrypted">) {
   return {
@@ -119,13 +138,14 @@ export function decryptIdentity(reg: Pick<RegistrationRow, "participant_name_enc
 /** Staff lookup by student ID (via HMAC digest) or reference code within an event. */
 export async function findRegistration(eventId: string, query: string) {
   const db = createAdminClient();
-  const q = query.trim().toUpperCase();
+  // "SA-K7QM-2B9X", "k7qm-2b9x" and "K7QM 2B9X" all mean the same reference code.
+  const q = normalizeReferenceCode(query);
   const isRef = /^SA-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(q);
   type Found = RegistrationRow & { attendance_records: Pick<AttendanceRow, "time_in_at" | "time_out_at"> | null };
   // Attendance comes embedded so callers don't need a second round trip.
   const base = db.from("registrations").select("*, attendance_records(time_in_at, time_out_at)").eq("event_id", eventId);
   const { data } = isRef
     ? await base.eq("reference_code", q).maybeSingle<Found>()
-    : await base.eq("student_id_lookup_digest", studentIdDigest(normalizeStudentId(q))).maybeSingle<Found>();
+    : await base.eq("student_id_lookup_digest", studentIdDigest(normalizeStudentId(query).replace(/-/g, ""))).maybeSingle<Found>();
   return data;
 }

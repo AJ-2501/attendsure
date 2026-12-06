@@ -120,8 +120,8 @@ export default async function EventDetailPage({ params }: Props) {
           <h2 id="how" className="font-bold text-ink mb-4">How attendance works</h2>
           <ol className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {[
-              { icon: ClipboardEdit, title: "Register", text: "Fill in your name, student ID and section." },
-              { icon: QrCode, title: "Get your QR pass", text: "Save the private link you receive — it holds your pass." },
+              { icon: ClipboardEdit, title: "Register", text: "Sign in with your UA Google account. First time? Add your student ID and section once." },
+              { icon: QrCode, title: "Get your QR pass", text: "Tap Register: your QR pass appears on My attendance right away." },
               { icon: ScanLine, title: "Scan at the door", text: "Show your pass to staff to time in and time out." },
             ].map(({ icon: Icon, title, text }, i) => (
               <li key={title} className="flex sm:flex-col gap-3 rounded-2xl bg-[#f3f7f6] p-3.5">

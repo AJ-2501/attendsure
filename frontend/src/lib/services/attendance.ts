@@ -55,16 +55,36 @@ export async function processScan(
   };
 }
 
-/** Peek at a scanned credential (no side effects): which action and event it was issued for. */
-export async function describeCredential(rawToken: string): Promise<{ action: "time_in" | "time_out"; eventId: string; eventName: string | null } | null> {
+/** The pass holder's encrypted identity, as describeCredential returns it (decrypt only after authorization). */
+export type CredentialHolder = Pick<RegistrationRow, "event_id" | "participant_name_encrypted" | "student_id_encrypted">;
+
+/**
+ * Peek at a scanned credential (no side effects): which action and event it was issued for, plus its
+ * holder's encrypted identity, all in one read so the scan route needs no extra round trip afterwards.
+ */
+export async function describeCredential(rawToken: string): Promise<{
+  action: "time_in" | "time_out";
+  eventId: string;
+  eventName: string | null;
+  registrationId: string;
+  holder: CredentialHolder | null;
+} | null> {
   const tokenHash = hashScannedToken(rawToken);
   if (!tokenHash) return null;
   const { data } = await createAdminClient()
     .from("qr_credentials")
-    .select("action, event_id, events(name)")
+    .select("action, event_id, registration_id, events(name), registrations(event_id, participant_name_encrypted, student_id_encrypted)")
     .eq("token_hash", tokenHash)
-    .maybeSingle<{ action: "time_in" | "time_out"; event_id: string; events: { name: string } | null }>();
-  return data ? { action: data.action, eventId: data.event_id, eventName: data.events?.name ?? null } : null;
+    .maybeSingle<{
+      action: "time_in" | "time_out";
+      event_id: string;
+      registration_id: string;
+      events: { name: string } | null;
+      registrations: CredentialHolder | null;
+    }>();
+  return data
+    ? { action: data.action, eventId: data.event_id, eventName: data.events?.name ?? null, registrationId: data.registration_id, holder: data.registrations }
+    : null;
 }
 
 export async function manualAttendance(
@@ -73,6 +93,8 @@ export async function manualAttendance(
   action: "time_in" | "time_out",
   actorProfileId: string,
   reason: string,
+  /** From the client, so a double-submitted or retried entry is recorded once (the database replays it). */
+  idempotencyKey?: string,
 ): Promise<ScanResult> {
   const db = createAdminClient();
   const { data, error } = await db.rpc("manual_attendance", {
@@ -81,7 +103,7 @@ export async function manualAttendance(
     p_action: action,
     p_actor: actorProfileId,
     p_reason: reason,
-    p_idempotency_key: randomUUID(),
+    p_idempotency_key: idempotencyKey ?? randomUUID(),
   } as never);
   if (error) throw error;
   const r = data as { code: string; registration_id?: string; recorded_at?: string; confirmation_ref?: string; replayed?: boolean };
@@ -118,12 +140,6 @@ export async function getEventStats(eventId: string): Promise<EventStats | null>
   const { data, error } = await db.rpc("event_stats", { p_event_id: eventId } as never);
   if (error) return null;
   return data as EventStats;
-}
-
-export async function getSectionBreakdown(eventId: string, dimension: "section" | "year_level" | "department") {
-  const db = createAdminClient();
-  const { data } = await db.rpc("section_breakdown", { p_event_id: eventId, p_dimension: dimension } as never);
-  return (data ?? []) as { label: string; registered: number; timed_in: number; timed_out: number }[];
 }
 
 export type BreakdownRow = { label: string; registered: number; timed_in: number; timed_out: number };
@@ -280,20 +296,30 @@ export async function exportAttendanceCsv(
 ): Promise<{ csv: string; rowCount: number }> {
   const db = createAdminClient();
   // Same filter rules as the Participants list (participant-query.ts): the file holds exactly the rows on screen.
-  const query = db
-    .from("registrations")
-    .select(
-      "id, reference_code, participant_name_encrypted, student_id_encrypted, section, year_level, department, registration_status, registered_at, " +
-        `${attendanceEmbed(filters)}(time_in_at, time_out_at, status)`,
-    )
-    .eq("event_id", eventId);
-  const [{ data, error }, event] = await Promise.all([
-    applyParticipantFilters(query, filters).order("registered_at").returns<ExportRow[]>(),
-    getEventById(eventId),
-  ]);
-  // Never hand out a silently empty file when the read failed.
-  if (error) throw error;
-  const list = data ?? [];
+  // PostgREST returns at most REPORT_PAGE rows per request, so read page by page (a stable order keeps pages
+  // from overlapping) instead of silently cutting a large event's file off at the first page.
+  async function allRows(): Promise<ExportRow[]> {
+    const rows: ExportRow[] = [];
+    for (let from = 0; ; from += REPORT_PAGE) {
+      const query = db
+        .from("registrations")
+        .select(
+          "id, reference_code, participant_name_encrypted, student_id_encrypted, section, year_level, department, registration_status, registered_at, " +
+            `${attendanceEmbed(filters)}(time_in_at, time_out_at, status)`,
+        )
+        .eq("event_id", eventId);
+      const { data, error } = await applyParticipantFilters(query, filters)
+        .order("registered_at")
+        .order("id")
+        .range(from, from + REPORT_PAGE - 1)
+        .returns<ExportRow[]>();
+      // Never hand out a silently empty or partial file when a read failed.
+      if (error) throw error;
+      rows.push(...(data ?? []));
+      if (!data || data.length < REPORT_PAGE) return rows;
+    }
+  }
+  const [list, event] = await Promise.all([allRows(), getEventById(eventId)]);
   const tz = event?.timezone ?? "Asia/Manila";
   const fmt = (iso: string | null | undefined) => formatCsvDateTime(iso, tz);
   // Alphabetical by surname, so the file reads like a class list (names only exist decrypted, so sort here).

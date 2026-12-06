@@ -5,7 +5,37 @@ import path from "node:path";
  * Cache Components is intentionally disabled: almost every SmartAttend page renders
  * per-request, session- or capability-scoped data that must never be cached.
  */
+/**
+ * Content Security Policy. The Supabase auth cookie is readable by page scripts (that is how @supabase/ssr
+ * works), so this limits what an injected script could load or where it could send data: only this site
+ * and the project's Supabase API/Realtime. Next.js inlines its bootstrap scripts, hence 'unsafe-inline'
+ * (a nonce-based policy would need every page to render dynamically); dev mode also needs 'unsafe-eval'.
+ */
+const supabaseOrigin = (() => {
+  try {
+    return new URL(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").origin;
+  } catch {
+    return "";
+  }
+})();
+const isDev = process.env.NODE_ENV !== "production";
+const csp = [
+  "default-src 'self'",
+  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  `connect-src 'self'${supabaseOrigin ? ` ${supabaseOrigin} ${supabaseOrigin.replace(/^https:/, "wss:")}` : ""}${isDev ? " ws: wss:" : ""}`,
+  "media-src 'self' blob:",
+  "worker-src 'self' blob:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
+
 const securityHeaders = [
+  { key: "Content-Security-Policy", value: csp },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "Referrer-Policy", value: "no-referrer" }, // participant links carry a capability token

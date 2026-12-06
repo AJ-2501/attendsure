@@ -6,25 +6,59 @@ import { AlertTriangle, ChevronDown, Clock, Loader2, Lock, LogOut, Plus, QrCode,
 import { currentDepartmentAndSection } from "@/lib/schemas";
 import DepartmentSectionFields, { sectionFitsDepartment } from "@/components/DepartmentSectionFields";
 import { signOutEverywhere } from "@/lib/auth/sign-out";
+import { subscribeAsUser } from "@/lib/supabase/realtime";
 import { claimAction, requestAttendancePass, saveProfileAction, type ClaimState, type ProfileState } from "./actions";
 
 /**
- * Re-fetch attendance while the tab is visible so a scan shows up without reloading.
- * Faster while a QR is on screen (the student is likely standing at the scanner).
+ * Keep attendance current without reloading. A scan updates the student's attendance record, which arrives
+ * over Realtime (RLS lets a student read only their own records) and re-renders the dashboard at once.
+ * Polling stays as a fallback: slow while Realtime is connected, faster (6 s) while it isn't and a QR is on
+ * screen, since the student is likely standing at the scanner.
  */
-export function AutoRefresh({ fast }: { fast: boolean }) {
+export function AutoRefresh({ fast, registrationIds = [] }: { fast: boolean; registrationIds?: string[] }) {
   const router = useRouter();
+  const [live, setLive] = useState(false);
+  const ids = registrationIds.join(",");
+
   useEffect(() => {
+    if (!ids) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    // A scan writes one record; coalesce bursts (time in + pass revocation) into one refresh.
+    const refresh = () => {
+      if (timer) return;
+      timer = setTimeout(() => {
+        timer = null;
+        router.refresh();
+      }, 150);
+    };
+    const stop = subscribeAsUser(
+      `my_attendance:${ids}`,
+      (channel) =>
+        channel.on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "attendance_records", filter: `registration_id=in.(${ids})` },
+          refresh,
+        ),
+      (status) => setLive(status === "SUBSCRIBED"),
+    );
+    return () => {
+      if (timer) clearTimeout(timer);
+      stop();
+    };
+  }, [ids, router]);
+
+  useEffect(() => {
+    const ms = live ? (fast ? 30_000 : 60_000) : fast ? 6_000 : 30_000;
     const id = setInterval(() => {
       if (document.visibilityState === "visible") router.refresh();
-    }, fast ? 6_000 : 30_000);
+    }, ms);
     const onFocus = () => router.refresh();
     window.addEventListener("focus", onFocus);
     return () => {
       clearInterval(id);
       window.removeEventListener("focus", onFocus);
     };
-  }, [router, fast]);
+  }, [router, fast, live]);
   return null;
 }
 
@@ -88,6 +122,8 @@ export function QrImage({
   section,
   referenceCode,
   expiresAt,
+  notBefore,
+  timezone,
 }: {
   token: string;
   label: string;
@@ -97,6 +133,8 @@ export function QrImage({
   section?: string;
   referenceCode?: string;
   expiresAt?: string | null;
+  notBefore?: string | null;
+  timezone?: string;
 }) {
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {
@@ -133,6 +171,8 @@ export function QrImage({
           section={section}
           referenceCode={referenceCode}
           expiresAt={expiresAt}
+          notBefore={notBefore}
+          timezone={timezone}
           className="w-full sm:w-auto mt-1"
         />
       )}
@@ -150,18 +190,29 @@ function useTabVisible() {
   return useSyncExternalStore(subscribeVisibility, () => document.visibilityState === "visible", () => true);
 }
 
-/** Milliseconds until `until`; null until mounted so server and client render the same HTML. */
-function useCountdown(until: string | null) {
+/**
+ * Milliseconds until `until`; null until mounted so server and client render the same HTML.
+ * `serverNow` (server time just sent to the page) corrects the device clock to the server's (expiry times come from the server clock, and a phone
+ * a few minutes off would otherwise show a wrong countdown and renew too early or too late).
+ */
+function useCountdown(until: string | null, serverNow?: number) {
   const [left, setLeft] = useState<number | null>(null);
   useEffect(() => {
     if (!until) return;
-    const tick = () => setLeft(Date.parse(until) - Date.now());
+    // Measured when the server time arrives: server clock minus device clock.
+    // Ignore implausible values (e.g. a page restored from the back/forward cache long after it was rendered).
+    const measured = serverNow ? serverNow - Date.now() : 0;
+    const offset = Math.abs(measured) < 10 * 60_000 ? measured : 0;
+    const tick = () => setLeft(Date.parse(until) - (Date.now() + offset));
     tick();
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
-  }, [until]);
+  }, [until, serverNow]);
   return left;
 }
+
+/** Start renewing a pass this long before it expires. */
+const RENEW_BEFORE_MS = 4_000;
 
 /** Time-in / time-out pass: generated on demand (short-lived), shown with a live countdown and save-to-photos. */
 export function AttendancePass({
@@ -176,6 +227,8 @@ export function AttendancePass({
   opensAt,
   opensLabel,
   ttlMinutes,
+  serverNow,
+  timezone,
 }: {
   registrationId: string;
   action: "time_in" | "time_out";
@@ -190,26 +243,41 @@ export function AttendancePass({
   /** `opensAt` formatted in the event's time zone (server-side, so it's the same for everyone). */
   opensLabel?: string;
   ttlMinutes?: number;
+  /** Event time zone (for the exported pass). */
+  timezone?: string;
+  /** Server time (ms) when this page was rendered: the countdown runs on the server's clock, not the device's. */
+  serverNow?: number;
 }) {
   const [pass, setPass] = useState(initial);
+  // Device clock minus server clock, measured when the page arrives (and again with every new pass).
+  // Server time that goes with the pass on screen (a generated pass brings its own), for the countdown's clock.
+  const [passServerNow, setPassServerNow] = useState<number | undefined>(serverNow);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const visible = useTabVisible();
-  const left = useCountdown(pass?.expiresAt ?? null);
-  const untilOpen = useCountdown(opensAt ?? null);
+  const left = useCountdown(pass?.expiresAt ?? null, passServerNow ?? serverNow);
+  const untilOpen = useCountdown(opensAt ?? null, serverNow);
   // null until mounted (server and client agree); then true while the window hasn't opened yet.
   const beforeOpen = untilOpen !== null && untilOpen > 0;
   const expired = pass !== null && left !== null && left <= 0;
-  const needsPass = pass === null || expired;
+  // Renew a few seconds before expiry, while the current QR stays on screen, so there is never a gap
+  // with no QR at the scanner. (Not before the window opens: an early pass hasn't started counting.)
+  const renewSoon = pass !== null && left !== null && left <= RENEW_BEFORE_MS && !beforeOpen;
+  const needsPass = pass === null || expired || renewSoon;
   const label = action === "time_in" ? "Time in" : "Time out";
   const noun = action === "time_in" ? "time-in" : "time-out";
 
-  // Adopt a pass the server already has (issued at registration, or on another device) — only when its token
-  // actually changes, so the dashboard's background refreshes never reset the QR on screen.
-  const [syncedToken, setSyncedToken] = useState(initial?.token ?? null);
-  if ((initial?.token ?? null) !== syncedToken) {
-    setSyncedToken(initial?.token ?? null);
-    if (initial) setPass(initial);
+  // Adopt what the server has (a pass issued at registration or on another device, or a new expiry after an
+  // admin changed the QR validity) only when the token or its expiry actually changes, so background
+  // refreshes never reset the QR on screen.
+  const serverKey = initial ? `${initial.token}|${initial.expiresAt}` : null;
+  const [syncedKey, setSyncedKey] = useState(serverKey);
+  if (serverKey !== syncedKey) {
+    setSyncedKey(serverKey);
+    if (initial) {
+      setPass(initial);
+      setPassServerNow(serverNow);
+    }
   }
 
   function generate() {
@@ -217,7 +285,10 @@ export function AttendancePass({
       setError(null);
       const r = await requestAttendancePass(registrationId, action);
       // The returned token renders straight away; no page refresh needed.
-      if (r.ok) setPass({ token: r.token, expiresAt: r.expiresAt });
+      if (r.ok) {
+        setPassServerNow(r.serverNow);
+        setPass({ token: r.token, expiresAt: r.expiresAt });
+      }
       else setError(r.error);
     });
   }
@@ -251,6 +322,8 @@ export function AttendancePass({
           section={section}
           referenceCode={referenceCode}
           expiresAt={pass.expiresAt}
+          notBefore={opensAt}
+          timezone={timezone}
         />
         {beforeOpen ? (
           // Issued early: nothing is ticking yet, and scanning only works once the window opens.

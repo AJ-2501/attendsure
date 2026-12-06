@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildRegistrationSchema, studentSignupSchema } from "@/lib/schemas";
+import { buildRegistrationSchema, claimRegistrationSchema } from "@/lib/schemas";
 import { formatTimeRange, registrationPhase } from "@/lib/time";
 
 const tenDigit = buildRegistrationSchema({
@@ -28,25 +28,19 @@ describe("10-digit student ID format", () => {
   });
 });
 
-describe("Student signup schema", () => {
-  const valid = { email: "mcsantos.student@ua.edu.ph", password: "nurse2024", studentId: "2020001234", referenceCode: "sa-k7qm-4xpd" };
+describe("Claim registration schema", () => {
+  const valid = { studentId: "2020001234", referenceCode: "sa-k7qm-4xpd" };
 
-  it("normalizes email and reference code", () => {
-    const r = studentSignupSchema.safeParse({ ...valid, email: "  MCSantos.Student@UA.EDU.PH  " });
+  it("normalizes the reference code", () => {
+    const r = claimRegistrationSchema.safeParse({ ...valid, referenceCode: " k7qm 4xpd " });
     expect(r.success).toBe(true);
-    expect(r.data?.email).toBe("mcsantos.student@ua.edu.ph");
     expect(r.data?.referenceCode).toBe("SA-K7QM-4XPD");
   });
   it.each([
-    ["short password", { password: "abc12" }],
-    ["password without a number", { password: "nursingstudent" }],
     ["bad reference code", { referenceCode: "SA-123" }],
-    ["invalid email", { email: "not-an-email" }],
-    ["non-university email", { email: "maria@nursing.edu.ph" }],
-    ["commercial email", { email: "student@gmail.com" }],
-    ["missing student subdomain", { email: "mcsantos@ua.edu.ph" }],
+    ["empty student ID", { studentId: "" }],
   ])("rejects %s", (_label, patch) => {
-    expect(studentSignupSchema.safeParse({ ...valid, ...patch }).success).toBe(false);
+    expect(claimRegistrationSchema.safeParse({ ...valid, ...patch }).success).toBe(false);
   });
 });
 
@@ -66,27 +60,25 @@ describe("time helpers", () => {
   });
 });
 
-describe("Student profile sign-up (event-independent)", () => {
+describe("Student details (onboarding after Google sign-in)", () => {
   const valid = {
     fullName: "maria  clara santos",
     studentId: "2020001234",
     section: "bsn-1a",
     department: "College of Nursing",
-    email: "MCSantos.Student@UA.EDU.PH",
-    password: "nurse2024",
     consent: true,
   };
 
-  it("accepts e.g. 2020001234 and normalizes name, section and email", async () => {
-    const { studentProfileSchema } = await import("@/lib/schemas");
-    const r = studentProfileSchema.safeParse(valid);
+  it("accepts e.g. 2020001234 and normalizes name and section", async () => {
+    const { studentDetailsSchema } = await import("@/lib/schemas");
+    const r = studentDetailsSchema.safeParse(valid);
     expect(r.success).toBe(true);
-    expect(r.data).toMatchObject({ fullName: "Maria Clara Santos", section: "BSN-1A", yearLevel: "1st Year", email: "mcsantos.student@ua.edu.ph", studentId: "2020001234" });
+    expect(r.data).toMatchObject({ fullName: "Maria Clara Santos", section: "BSN-1A", yearLevel: "1st Year", studentId: "2020001234" });
   });
 
   it.each([["2020-001234"], [" 2020 001234 "]])("accepts %s by ignoring spaces and dashes", async (id) => {
-    const { studentProfileSchema } = await import("@/lib/schemas");
-    expect(studentProfileSchema.safeParse({ ...valid, studentId: id }).data?.studentId).toBe("2020001234");
+    const { studentDetailsSchema } = await import("@/lib/schemas");
+    expect(studentDetailsSchema.safeParse({ ...valid, studentId: id }).data?.studentId).toBe("2020001234");
   });
 
   it.each([
@@ -95,8 +87,8 @@ describe("Student profile sign-up (event-independent)", () => {
     ["letters", "2020OO1234", /digits only/],
     ["empty", "", /Enter your student ID/],
   ])("rejects a student ID that is %s with a helpful message", async (_l, id, msg) => {
-    const { studentProfileSchema } = await import("@/lib/schemas");
-    const r = studentProfileSchema.safeParse({ ...valid, studentId: id });
+    const { studentDetailsSchema } = await import("@/lib/schemas");
+    const r = studentDetailsSchema.safeParse({ ...valid, studentId: id });
     expect(r.success).toBe(false);
     expect(r.error?.flatten().fieldErrors.studentId?.[0]).toMatch(msg);
   });
@@ -117,16 +109,16 @@ describe("Student profile sign-up (event-independent)", () => {
   });
 
   it("rejects a section from the other college", async () => {
-    const { studentProfileSchema } = await import("@/lib/schemas");
-    expect(studentProfileSchema.safeParse({ ...valid, department: "College of Pharmacy", section: "BSN-1A" }).error?.flatten().fieldErrors.section?.[0]).toMatch(
+    const { studentDetailsSchema } = await import("@/lib/schemas");
+    expect(studentDetailsSchema.safeParse({ ...valid, department: "College of Pharmacy", section: "BSN-1A" }).error?.flatten().fieldErrors.section?.[0]).toMatch(
       /College of Pharmacy section/,
     );
-    expect(studentProfileSchema.safeParse({ ...valid, department: "College of Nursing", section: "PHARMA-1A" }).success).toBe(false);
+    expect(studentDetailsSchema.safeParse({ ...valid, department: "College of Nursing", section: "PHARMA-1A" }).success).toBe(false);
   });
 
   it("requires a college, a section, consent and a first + last name", async () => {
-    const { studentProfileSchema } = await import("@/lib/schemas");
-    const r = studentProfileSchema.safeParse({ ...valid, department: "", section: "", consent: false, fullName: "Maria" });
+    const { studentDetailsSchema } = await import("@/lib/schemas");
+    const r = studentDetailsSchema.safeParse({ ...valid, department: "", section: "", consent: false, fullName: "Maria" });
     const f = r.error?.flatten().fieldErrors ?? {};
     expect(Object.keys(f).sort()).toEqual(["consent", "department", "fullName", "section"]);
   });

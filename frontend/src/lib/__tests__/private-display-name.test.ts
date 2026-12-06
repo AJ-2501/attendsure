@@ -35,7 +35,8 @@ describe("onboarding uses the Google name from auth, not profiles.display_name",
   beforeEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
-    vi.doMock("@/lib/auth/session", () => ({ getSessionProfile, getAuthDisplayName }));
+    vi.doMock("@/lib/auth/session", () => ({ getSessionProfile, getAuthDisplayName, sessionProfileRow: () => null }));
+    vi.doMock("@/lib/services/events", () => ({ getEventById: vi.fn() }));
     vi.doMock("@/lib/rate-limit", () => ({ checkRateLimit: vi.fn(async () => true) }));
     vi.doMock("@/lib/services/students", () => ({ completeStudentRegistration, registerFromProfile: vi.fn() }));
   });
@@ -47,7 +48,7 @@ describe("onboarding uses the Google name from auth, not profiles.display_name",
     getAuthDisplayName.mockResolvedValue("JUAN dela cruz");
     const { completeOnboardingAction } = await import("@/app/(auth)/student/onboarding/actions");
     await expect(completeOnboardingAction(input)).resolves.toEqual({ ok: true, redirectTo: "/me?welcome=1" });
-    expect(completeStudentRegistration).toHaveBeenCalledWith("p1", expect.objectContaining({ fullName: "Juan Dela Cruz" }), { nameSource: "google" });
+    expect(completeStudentRegistration).toHaveBeenCalledWith("p1", expect.objectContaining({ fullName: "Juan Dela Cruz" }), { nameSource: "google" }, undefined);
   });
 
   it("falls back to the typed name when Google gives no usable full name", async () => {
@@ -55,6 +56,6 @@ describe("onboarding uses the Google name from auth, not profiles.display_name",
     getAuthDisplayName.mockResolvedValue(null);
     const { completeOnboardingAction } = await import("@/app/(auth)/student/onboarding/actions");
     await completeOnboardingAction(input);
-    expect(completeStudentRegistration).toHaveBeenCalledWith("p1", expect.objectContaining({ fullName: "Typed In Name" }), { nameSource: "manual" });
+    expect(completeStudentRegistration).toHaveBeenCalledWith("p1", expect.objectContaining({ fullName: "Typed In Name" }), { nameSource: "manual" }, undefined);
   });
 });

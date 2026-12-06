@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { createClient } from "@/lib/supabase/client";
+import { subscribeAsUser } from "@/lib/supabase/realtime";
 import { ACTION_LABEL, message } from "@/lib/messages";
 import { CheckCircle, XCircle, Activity, Wifi, WifiOff } from "lucide-react";
 import { clsx } from "clsx";
@@ -20,17 +20,17 @@ export default function DashboardRealtime({ eventId }: Props) {
   const [connected, setConnected] = useState(false);
 
   useEffect(() => {
-    const supabase = createClient();
-    const channel = supabase
-      .channel(`event_scans:${eventId}`)
-      .on<Scan>(
-        "postgres_changes",
-        { event: "INSERT", schema: "public", table: "scan_attempts", filter: `event_id=eq.${eventId}` },
-        (payload) => setScans((prev) => [payload.new, ...prev].slice(0, 25)),
-      )
-      .subscribe((status) => setConnected(status === "SUBSCRIBED"));
-
-    return () => { supabase.removeChannel(channel); };
+    // Joins with the admin's own token (see subscribeAsUser): with the anon key RLS would drop every scan.
+    return subscribeAsUser(
+      `event_scans:${eventId}`,
+      (channel) =>
+        channel.on<Scan>(
+          "postgres_changes",
+          { event: "INSERT", schema: "public", table: "scan_attempts", filter: `event_id=eq.${eventId}` },
+          (payload) => setScans((prev) => [payload.new, ...prev].slice(0, 25)),
+        ),
+      (status) => setConnected(status === "SUBSCRIBED"),
+    );
   }, [eventId]);
 
   return (

@@ -30,6 +30,29 @@ const DATETIME_FIELDS = [
 ] as const;
 const LOCAL_DT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/;
 
+/** Fields in the order they appear on the page: focus and the error summary follow it. */
+const FIELD_ORDER = [
+  "name", "description", "venue", "organizer", "capacity", "status", "timezone",
+  ...DATETIME_FIELDS, "timeInQrTtlMinutes", "timeOutQrTtlMinutes",
+] as const;
+const inPageOrder = (keys: string[]) =>
+  [...keys].sort((a, b) => {
+    const rank = (k: string) => ((FIELD_ORDER as readonly string[]).indexOf(k) + 1 || FIELD_ORDER.length + 1);
+    return rank(a) - rank(b);
+  }) as (keyof EventInput)[];
+
+/**
+ * Focus a field and bring it to the middle of the screen, clear of the sticky header and the sticky
+ * save bar on phones (a plain focus() may leave it underneath either).
+ */
+function focusField(key: string) {
+  const el = document.getElementById(key);
+  if (!el) return;
+  el.focus({ preventScroll: true });
+  const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  el.scrollIntoView({ block: "center", behavior: smooth ? "smooth" : "auto" });
+}
+
 const LABELS: Record<string, string> = {
   name: "Event name", description: "Description", venue: "Venue", organizer: "Organizer", timezone: "Time zone",
   registrationOpensAt: "Registration opens", registrationClosesAt: "Registration closes",
@@ -116,7 +139,6 @@ export default function EventFormClient({ defaultValues, onSubmit, submitLabel, 
     register,
     handleSubmit,
     setError,
-    setFocus,
     getValues,
     reset,
     formState: { errors, isSubmitting, isDirty },
@@ -124,6 +146,18 @@ export default function EventFormClient({ defaultValues, onSubmit, submitLabel, 
     resolver: eventResolver,
     mode: "onTouched",
     defaultValues: {
+      // Every registered input starts as "" (not undefined), so an untouched form isn't counted as edited
+      // ("You have unsaved changes!" on a brand-new event).
+      name: "",
+      description: "",
+      venue: "",
+      organizer: "",
+      registrationOpensAt: "",
+      registrationClosesAt: "",
+      timeInOpensAt: "",
+      timeInClosesAt: "",
+      timeOutOpensAt: "",
+      timeOutClosesAt: "",
       status: "draft",
       timezone: "Asia/Manila",
       timeInQrTtlMinutes: 15,
@@ -140,11 +174,11 @@ export default function EventFormClient({ defaultValues, onSubmit, submitLabel, 
   });
 
   function onInvalid(errs: FieldErrors<EventInput>) {
-    const keys = Object.keys(errs) as (keyof EventInput)[];
+    // Every invalid field at once (the schema reports them all), listed and focused in page order.
+    const keys = inPageOrder(Object.keys(errs));
     setSummaryKeys(keys);
-    // Move focus (and the viewport) to the first problem.
-    const first = ([...DATETIME_FIELDS, ...Object.keys(LABELS)] as (keyof EventInput)[]).find((k) => keys.includes(k)) ?? keys[0];
-    if (first) setFocus(first, { shouldSelect: false });
+    // After the errors render, so the field's message is announced with it.
+    if (keys[0]) requestAnimationFrame(() => focusField(keys[0]));
   }
 
   // Warn before closing or reloading the tab with unsaved edits.
@@ -188,10 +222,10 @@ export default function EventFormClient({ defaultValues, onSubmit, submitLabel, 
       for (const [k, msgs] of fieldEntries) {
         if (msgs?.[0]) setError(k as keyof EventInput, { message: msgs[0] });
       }
-      const keys = fieldEntries.map(([k]) => k as keyof EventInput);
+      const keys = inPageOrder(fieldEntries.map(([k]) => k));
       setSummaryKeys(keys);
       setServerError(result.error ?? "Could not save the event.");
-      if (keys[0]) setFocus(keys[0], { shouldSelect: false });
+      if (keys[0]) requestAnimationFrame(() => focusField(keys[0]));
       else requestAnimationFrame(() => document.getElementById("event-server-error")?.focus());
     } catch (err) {
       if (isNavigation(err)) {
@@ -218,7 +252,7 @@ export default function EventFormClient({ defaultValues, onSubmit, submitLabel, 
   const activeSummaryKeys = summaryKeys.filter((k) => errors[k]);
 
   return (
-    <form onSubmit={handleSubmit(submit, onInvalid)} className="flex flex-col gap-4 sm:gap-6 max-w-3xl" noValidate>
+    <form method="post" onSubmit={handleSubmit(submit, onInvalid)} className="flex flex-col gap-4 sm:gap-6 max-w-3xl" noValidate>
       {activeSummaryKeys.length > 0 && (
         <div role="alert" tabIndex={-1} aria-labelledby="event-err-summary-title" className="scan-rejected text-sm outline-none">
           <p id="event-err-summary-title" className="font-bold flex items-center gap-2">
@@ -229,7 +263,7 @@ export default function EventFormClient({ defaultValues, onSubmit, submitLabel, 
               <li key={k}>
                 <button
                   type="button"
-                  onClick={() => setFocus(k, { shouldSelect: false })}
+                  onClick={() => focusField(k)}
                   className="underline underline-offset-2 font-semibold hover:opacity-80 text-left"
                 >
                   {LABELS[k] ?? k}

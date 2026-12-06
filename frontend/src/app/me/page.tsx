@@ -3,7 +3,7 @@ import Link from "next/link";
 import { clsx } from "clsx";
 import { CalendarDays, CheckCircle2, Circle, Clock, MapPin, ShieldCheck, AlertTriangle, XCircle, LogIn, LogOut, PartyPopper, CalendarClock } from "lucide-react";
 import { requireStudentPage } from "@/lib/auth/session";
-import { getStudentDashboard, getStudentProfile, listOpenEventsForStudent, type StudentEventRecord } from "@/lib/services/students";
+import { getOwnStudentProfile, getStudentDashboard, listOpenEventsForStudent, type StudentEventRecord } from "@/lib/services/students";
 import { formatInZone, formatTimeRange } from "@/lib/time";
 import { Logo } from "@/components/Brand";
 import SiteFooter from "@/components/SiteFooter";
@@ -93,10 +93,12 @@ function PassPanel({
             opensAt={r.event.time_in_opens_at}
             opensLabel={fmt(r.event.time_in_opens_at)}
             ttlMinutes={ttlMinutes}
+            serverNow={now}
+            timezone={r.event.timezone}
           />
         </div>
         <p className="text-xs text-[#4b6362]">
-          Show it at the door. Each QR is valid for {ttlMinutes} minutes and renews automatically · time-in closes {fmt(r.event.time_in_closes_at)}.
+          Show it at the door. Each QR is valid for {ttlMinutes} {ttlMinutes === 1 ? "minute" : "minutes"} and renews automatically · time-in closes {fmt(r.event.time_in_closes_at)}.
         </p>
       </div>
     );
@@ -123,10 +125,12 @@ function PassPanel({
                 maskedStudentId={maskedStudentId}
                 section={r.section}
                 referenceCode={r.referenceCode}
+                serverNow={now}
+                timezone={r.event.timezone}
               />
             </div>
             <p className="text-xs text-[#4b6362]">
-              Show it when you&apos;re leaving. Each QR is valid for {Math.round(r.event.time_out_qr_ttl_seconds / 60)} minutes and renews automatically · time-out closes {fmt(r.timeOutWindow.closes)}.
+              Show it when you&apos;re leaving. Each QR is valid for {Math.round(r.event.time_out_qr_ttl_seconds / 60)} {Math.round(r.event.time_out_qr_ttl_seconds / 60) === 1 ? "minute" : "minutes"} and renews automatically · time-out closes {fmt(r.timeOutWindow.closes)}.
             </p>
           </>
         )}
@@ -202,7 +206,7 @@ export default async function StudentDashboardPage({
   // Independent reads in one parallel batch (indexed: registrations_linked_profile_idx, events_status_starts_idx, qr_registration_idx).
   const [data, profile, openEvents] = await Promise.all([
     getStudentDashboard(student.profileId),
-    getStudentProfile(student.profileId),
+    getOwnStudentProfile(student),
     listOpenEventsForStudent(student.profileId),
   ]);
   const target = register ? openEvents.find((e) => e.id === register) : undefined;
@@ -222,7 +226,7 @@ export default async function StudentDashboardPage({
 
   return (
     <div className="min-h-dvh flex flex-col">
-      <AutoRefresh fast={showingQr} />
+      <AutoRefresh fast={showingQr} registrationIds={current.map((r) => r.registrationId)} />
       <header className="bg-ink text-white pt-[env(safe-area-inset-top)]">
         <div className="max-w-3xl mx-auto px-4 h-16 flex items-center justify-between gap-3">
           <Logo size="sm" tone="dark" />

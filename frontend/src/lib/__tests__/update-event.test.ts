@@ -6,9 +6,12 @@ const EVENT = "3f1c2b4a-8d6e-4f7a-9b0c-1d2e3f4a5b6c";
 const NOW = Date.parse("2026-12-06T08:00:00.000Z");
 
 let failOn: ((call: DbCall) => boolean) | null = null;
+/** The event's pass settings before the edit (null: the read found nothing). */
+let before: Record<string, unknown> | null = null;
 const fake = makeFakeDb((call) => {
   if (failOn?.(call)) return { error: { message: "boom" } };
-  return call.table === "events" ? { data: { id: EVENT } } : {};
+  if (call.table !== "events") return {};
+  return call.op === "select" ? { data: before } : { data: { id: EVENT } };
 });
 vi.mock("@/lib/supabase/server", () => ({ createAdminClient: () => fake.db }));
 vi.mock("next/cache", () => ({ unstable_cache: (fn: unknown) => fn, revalidateTag: vi.fn() }));
@@ -36,6 +39,7 @@ describe("updateEvent: unused QR passes follow the edited event", () => {
     vi.setSystemTime(NOW);
     fake.calls.length = 0;
     failOn = null;
+    before = null;
   });
   afterEach(() => vi.useRealTimers());
 
@@ -72,7 +76,10 @@ describe("updateEvent: unused QR passes follow the edited event", () => {
 
   it("updates the event before touching its passes, and still writes the audit log", async () => {
     await updateEvent(EVENT, parsed(), "staff1");
-    expect(fake.calls[0]).toMatchObject({ table: "events", op: "update" });
+    const eventUpdate = fake.calls.findIndex((c) => c.table === "events" && c.op === "update");
+    const firstPassWrite = fake.calls.findIndex((c) => c.table === "qr_credentials");
+    expect(eventUpdate).toBeGreaterThanOrEqual(0);
+    expect(eventUpdate).toBeLessThan(firstPassWrite);
     expect(fake.calls.some((c) => c.table === "attendance_audit_logs" && c.op === "insert")).toBe(true);
   });
 
@@ -85,5 +92,19 @@ describe("updateEvent: unused QR passes follow the edited event", () => {
     failOn = (c) => c.table === "events";
     await expect(updateEvent(EVENT, parsed(), "staff1")).rejects.toMatchObject({ message: "boom" });
     expect(fake.calls.some((c) => c.table === "qr_credentials")).toBe(false);
+  });
+
+  it("leaves passes alone when the edit doesn't change the pass settings (e.g. only the description)", async () => {
+    before = { time_in_opens_at: "2026-12-06T09:00:00+00:00", time_in_qr_ttl_seconds: 900, time_out_qr_ttl_seconds: 600 };
+    await updateEvent(EVENT, parsed(), "staff1");
+    expect(fake.calls.some((c) => c.table === "qr_credentials")).toBe(false);
+    expect(fake.calls.some((c) => c.table === "attendance_audit_logs" && c.op === "insert")).toBe(true);
+  });
+
+  it("re-syncs time-in passes when only the validity changes", async () => {
+    before = { time_in_opens_at: "2026-12-06T09:00:00+00:00", time_in_qr_ttl_seconds: 600, time_out_qr_ttl_seconds: 600 };
+    await updateEvent(EVENT, parsed(), "staff1");
+    expect(credentialUpdate("time_in")!.payload).toEqual({ expires_at: "2026-12-06T09:15:00.000Z" });
+    expect(credentialUpdate("time_out")).toBeUndefined();
   });
 });

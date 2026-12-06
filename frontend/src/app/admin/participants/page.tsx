@@ -7,12 +7,16 @@ import { envelopePreview } from "@/lib/redact";
 import { formatInZone } from "@/lib/time";
 import { clsx } from "clsx";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { Lock } from "lucide-react";
-import { hasActiveFilters, normalizeParticipantFilters, participantsQuery } from "@/lib/participant-filters";
+import { hasActiveFilters, isStudentIdSearch, normalizeParticipantFilters, participantsQuery } from "@/lib/participant-filters";
+import { openSearchTerm, sealSearchTerm } from "@/lib/crypto/tokens";
 import ParticipantFilters from "./ParticipantFilters";
 import ExportCsvButton from "../ExportCsvButton";
 
 export const metadata: Metadata = { title: "Participants" };
+
+const isUuid = (v: string | undefined): v is string => !!v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 
 /** Shortened 3DES envelope of the participant's name; never the plaintext. */
 function EncryptedName({ preview }: { preview: string }) {
@@ -31,12 +35,23 @@ export default async function ParticipantsPage({
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
   const sp = await searchParams;
-  const eventId = sp.event ?? "";
+  // Only a real event id reaches the database (anything else would be a Postgres error, not "no rows").
+  const eventId = isUuid(sp.event) ? sp.event : "";
+  const pageParam = Number.parseInt(sp.page ?? "1", 10);
+  const page = Number.isFinite(pageParam) && pageParam > 0 ? Math.min(pageParam, 100_000) : 1;
+  // A student-ID search travels only as a sealed token (?qs=); ?q= carries reference codes.
+  // An old link with a plain student ID is swapped for a sealed one (replacing that history entry).
+  const sealedQ = sp.qs ? openSearchTerm(sp.qs) : null;
+  const sealedOk = sealedQ !== null && isStudentIdSearch(sealedQ);
+  const searchExpired = Boolean(sp.qs) && !sealedOk;
+  const rawQ = sealedOk ? sealedQ : sp.q && !isStudentIdSearch(sp.q) ? sp.q : "";
   // Unknown or mismatched college/section/status values from the URL are dropped here.
-  const filters = normalizeParticipantFilters({ q: sp.q, department: sp.department ?? "", yearLevel: sp.yearLevel, section: sp.section, status: sp.status });
+  const filters = normalizeParticipantFilters({ q: rawQ, department: sp.department ?? "", yearLevel: sp.yearLevel, section: sp.section, status: sp.status });
+  if (sp.q && isStudentIdSearch(sp.q)) {
+    redirect(`/admin/participants?${participantsQuery(eventId, { ...filters, q: sp.q }, page, sealSearchTerm(sp.q.trim()))}`);
+  }
   const { q, department, yearLevel, section, status } = filters;
   const filtered = hasActiveFilters(filters);
-  const page = Math.max(1, Number(sp.page ?? 1));
 
   const loadRows = (id: string) =>
     listParticipants({
@@ -57,6 +72,8 @@ export default async function ParticipantsPage({
   ]);
   const activeEventId = eventId || events[0]?.id || "";
   const activeEvent = events.find((e) => e.id === activeEventId);
+  // Pagination links reuse the sealed token this page was opened with.
+  const pageLink = (n: number) => `?${participantsQuery(activeEventId, filters, n, sealedOk ? sp.qs : undefined)}`;
 
   let rows: Awaited<ReturnType<typeof loadRows>>["rows"] = [];
   let total = 0;
@@ -101,6 +118,7 @@ export default async function ParticipantsPage({
         yearLevel={yearLevel}
         section={section}
         status={status}
+        searchExpired={searchExpired}
       />
 
       {(() => {
@@ -168,15 +186,23 @@ export default async function ParticipantsPage({
                 </tbody>
               </table>
             </div>
-        {total > 25 && (
+        {total > 0 && page > Math.ceil(total / 25) && (
+          <div className="px-4 py-3 border-t border-[#eef4f3] text-sm text-[#4b6362]">
+            This page is past the end of the list.{" "}
+            <Link href={pageLink(Math.ceil(total / 25))} className="text-brand-600 font-semibold hover:underline">
+              Go to the last page
+            </Link>
+          </div>
+        )}
+        {total > 25 && page <= Math.ceil(total / 25) && (
           <div className="flex items-center justify-between gap-3 px-4 py-3 border-t border-[#eef4f3] text-sm text-[#4b6362]">
             <span>Page {page} of {Math.ceil(total / 25)}</span>
             <div className="flex gap-2">
               {page > 1 && (
-                <Link href={`?${participantsQuery(activeEventId, filters, page - 1)}`} prefetch={true} className="btn-secondary">← Prev</Link>
+                <Link href={pageLink(page - 1)} prefetch={true} className="btn-secondary">← Prev</Link>
               )}
               {page < Math.ceil(total / 25) && (
-                <Link href={`?${participantsQuery(activeEventId, filters, page + 1)}`} prefetch={true} className="btn-primary">Next →</Link>
+                <Link href={pageLink(page + 1)} prefetch={true} className="btn-primary">Next →</Link>
               )}
             </div>
           </div>

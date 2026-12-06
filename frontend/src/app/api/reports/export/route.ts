@@ -31,11 +31,12 @@ function fileSlug(name: string) {
  */
 export const POST = handle("export-csv", async (req: NextRequest) => {
   const staff = await requirePermission("records.decrypt");
-  const [allowed, body] = await Promise.all([checkRateLimit("export", staff.profileId, false), req.json()]);
-  if (!allowed) return fail(429, "RATE_LIMITED", "Too many exports. Wait a few minutes and try again.");
-
   // filters arrive normalized (unknown values dropped), exactly as the Participants list applies them.
-  const { eventId, reason, decryptedBy, filters } = exportCsvSchema.parse(body);
+  // Validated before the rate limit, so a mistyped name or reason doesn't use up an export.
+  const { eventId, reason, decryptedBy, filters } = exportCsvSchema.parse(await req.json());
+  if (!(await checkRateLimit("export", staff.profileId, false))) {
+    return fail(429, "RATE_LIMITED", "Too many exports. Wait a few minutes and try again.");
+  }
   const event = await getEventById(eventId);
   if (!event) return fail(404, "EVENT_NOT_FOUND", "That event no longer exists.");
 

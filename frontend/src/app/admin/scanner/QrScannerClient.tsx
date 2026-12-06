@@ -13,7 +13,7 @@ interface ScanResult {
   registrationId: string | null;
   recordedAt: string | null;
   confirmationRef: string | null;
-  identity: { fullName: string; studentId: string } | null;
+  identity: { fullName: string; maskedStudentId?: string } | null;
 }
 
 interface Props {
@@ -419,7 +419,12 @@ export default function QrScannerClient({ events, defaultEventId }: Props) {
                   {result.accepted ? `${result.action ? ACTION_LABEL[result.action] : "Attendance"} recorded` : "Not recorded"}
                 </p>
                 <p className="text-sm mt-0.5">{result.message}</p>
-                {result.identity && <p className="text-sm font-semibold text-ink mt-1">{result.identity.fullName}</p>}
+                {result.identity && (
+                  <p className="text-sm font-semibold text-ink mt-1">
+                    {result.identity.fullName}
+                    {result.identity.maskedStudentId && <span className="font-mono font-normal opacity-75"> · {result.identity.maskedStudentId}</span>}
+                  </p>
+                )}
                 {result.recordedAt && (
                   <p className="font-mono text-xs mt-1 opacity-80">
                     {new Date(result.recordedAt).toLocaleTimeString()} · {result.confirmationRef}

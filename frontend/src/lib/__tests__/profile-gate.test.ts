@@ -21,7 +21,7 @@ vi.mock("next/navigation", () => ({
     throw new Redirect(url);
   }),
 }));
-vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn(), unstable_cache: (fn: unknown) => fn }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({ auth: { getClaims: async () => ({ data: { claims: { sub: "u1", email: "jdcruz.student@ua.edu.ph" } }, error: null }) } }),
@@ -34,7 +34,9 @@ vi.mock("@/lib/services/students", () => ({
   reissuePassLink,
   claimRegistration,
   updateStudentProfile: vi.fn(),
+  getOwnStudentProfile: vi.fn(async () => null),
 }));
+vi.mock("@/lib/services/events", () => ({ getEventById: vi.fn(async () => null) }));
 
 const { requireStudentPage, isProfileComplete } = await import("@/lib/auth/session");
 const actions = await import("@/app/me/actions");

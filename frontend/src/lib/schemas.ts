@@ -294,6 +294,9 @@ export const revokeSchema = reissueSchema.extend({
 });
 
 const dt =z.string().datetime({ offset: true, message: "Invalid date/time" });
+// Not .int(): Zod's integer check stops all later checks (even `when` ones), which hid the event's time-order
+// errors behind a decimal like "1.5". A refine reports the same message and lets the rest still run.
+const wholeNumber = (n: number) => Number.isInteger(n);
 export const eventSchema = z
   .object({
     name: z.string().trim().min(3, "Enter an event name (at least 3 characters)").max(160, "Event name is too long (max 160 characters)"),
@@ -319,17 +322,17 @@ export const eventSchema = z
     timeOutClosesAt: dt.nullable().default(null),
     timeInQrTtlMinutes: z.coerce
       .number({ message: "Enter a number of minutes" })
-      .int("Use a whole number")
+      .refine(wholeNumber, "Use a whole number")
       .min(1, "Must be at least 1 minute")
       .max(1440, "Must be at most 1440 minutes (24 hours)"),
     timeOutQrTtlMinutes: z.coerce
       .number({ message: "Enter a number of minutes" })
-      .int("Use a whole number")
+      .refine(wholeNumber, "Use a whole number")
       .min(1, "Must be at least 1 minute")
       .max(1440, "Must be at most 1440 minutes (24 hours)"),
     capacity: z.coerce
       .number({ message: "Enter a capacity" })
-      .int("Use a whole number")
+      .refine(wholeNumber, "Use a whole number")
       .min(1, "Capacity must be at least 1")
       .max(100000, "Capacity cannot exceed 100,000"),
     // Fixed: every event records time in and time out, and both are needed for complete attendance.
@@ -342,22 +345,26 @@ export const eventSchema = z
     requiredFields: requiredFieldsSchema.prefault(DEFAULT_REQUIRED_FIELDS),
     status: z.enum(["draft", "published", "cancelled"]),
   })
+  // Runs even when other fields are invalid (`when` below), so every error shows at once instead of the
+  // time-order ones appearing only after the rest are fixed. A pair is compared only when both are valid.
   .superRefine((e, ctx) => {
-    const t = (s: string) => new Date(s).getTime();
-    if (t(e.registrationClosesAt) <= t(e.registrationOpensAt))
+    const t = (s: unknown) => (dt.safeParse(s).success ? new Date(s as string).getTime() : NaN);
+    // False when either time is missing or invalid (NaN never compares).
+    const notAfter = (later: unknown, earlier: unknown) => t(later) <= t(earlier);
+    if (notAfter(e.registrationClosesAt, e.registrationOpensAt))
       ctx.addIssue({ code: "custom", path: ["registrationClosesAt"], message: "Must be after registration opens" });
-    if (t(e.timeInClosesAt) <= t(e.timeInOpensAt))
+    if (notAfter(e.timeInClosesAt, e.timeInOpensAt))
       ctx.addIssue({ code: "custom", path: ["timeInClosesAt"], message: "Must be after time-in opens" });
-    if (e.timeOutOpensAt && e.timeOutClosesAt && t(e.timeOutClosesAt) <= t(e.timeOutOpensAt))
+    if (notAfter(e.timeOutClosesAt, e.timeOutOpensAt))
       ctx.addIssue({ code: "custom", path: ["timeOutClosesAt"], message: "Must be after time-out opens" });
     if (e.timeOutOpensAt && !e.timeOutClosesAt)
       ctx.addIssue({ code: "custom", path: ["timeOutClosesAt"], message: "Select a time-out closing time" });
     if (!e.timeOutOpensAt && e.timeOutClosesAt)
       ctx.addIssue({ code: "custom", path: ["timeOutOpensAt"], message: "Select a time-out opening time" });
     // The derived event end (time-out close) must come after its start (time-in open): events_time_order.
-    if (e.timeOutClosesAt && t(e.timeOutClosesAt) <= t(e.timeInOpensAt))
+    if (notAfter(e.timeOutClosesAt, e.timeInOpensAt))
       ctx.addIssue({ code: "custom", path: ["timeOutClosesAt"], message: "Must be after time-in opens" });
-  })
+  }, { when: () => true })
   // The event runs from when time-in opens until the last attendance window closes.
   .transform((e) => ({ ...e, startsAt: e.timeInOpensAt, endsAt: e.timeOutClosesAt ?? e.timeInClosesAt }));
 export type EventInput = z.input<typeof eventSchema>;
@@ -387,21 +394,8 @@ export function normalizeReferenceCode(input: string): string {
   return clean;
 }
 
-/** Student account creation: proves ownership with a reference code from one of their registrations. */
-export const studentSignupSchema = z.object({
-  email: z
-    .string()
-    .trim()
-    .toLowerCase()
-    .email("Enter a valid email address")
-    .regex(STUDENT_EMAIL_REGEX, `Use your university email (e.g. ${STUDENT_EMAIL_EXAMPLE})`)
-    .max(254),
-  password: z
-    .string()
-    .min(8, "Use at least 8 characters")
-    .max(72, "Use at most 72 characters")
-    .regex(/[A-Za-z]/, "Include at least one letter")
-    .regex(/[0-9]/, "Include at least one number"),
+/** Claiming an existing registration from the student dashboard: proves it with its reference code. */
+export const claimRegistrationSchema = z.object({
   studentId: z
     .string()
     .transform(normalizeStudentId)
@@ -411,10 +405,6 @@ export const studentSignupSchema = z.object({
     .transform(normalizeReferenceCode)
     .pipe(z.string().regex(/^SA-[A-Z0-9]{4}-[A-Z0-9]{4}$/, "Reference codes look like SA-XXXX-XXXX")),
 });
-export type StudentSignupInput = z.input<typeof studentSignupSchema>;
-
-/** Claiming an existing registration from the student dashboard. */
-export const claimRegistrationSchema = studentSignupSchema.pick({ studentId: true, referenceCode: true });
 export type ClaimRegistrationInput = z.input<typeof claimRegistrationSchema>;
 
 /** 10-digit student ID, e.g. 2020001234. Spaces and dashes are ignored. */
@@ -448,38 +438,18 @@ export function verifiedGoogleName(displayName: string | null | undefined): stri
   return r.success ? r.data : null;
 }
 
-/** Fields of the event-independent student profile (refined per use below). */
+/** Fields of the event-independent student profile (refined per use below). Accounts come from Google. */
 const studentProfileFields = z.object({
   fullName: fullNameField,
   studentId: studentIdField,
   department: departmentField,
   section: sectionField,
   yearLevel: derivedYearLevelField,
-  email: z
-    .string()
-    .trim()
-    .toLowerCase()
-    .email("Enter a valid email address")
-    .regex(STUDENT_EMAIL_REGEX, `Use your university email (e.g. ${STUDENT_EMAIL_EXAMPLE})`)
-    .max(254),
-  password: z
-    .string()
-    .min(8, "Use at least 8 characters")
-    .max(72, "Use at most 72 characters")
-    .regex(/[A-Za-z]/, "Include at least one letter")
-    .regex(/[0-9]/, "Include at least one number"),
   consent: z.literal(true, { message: "You must agree to the data privacy notice" }),
 });
 
-/** One-time student sign-up: personal details + credentials, independent of any event. */
-export const studentProfileSchema = studentProfileFields.superRefine(checkSectionForDepartment).transform(deriveYearLevel);
-export type StudentProfileInput = z.input<typeof studentProfileSchema>;
-
 /** Student details collected once, right after the first Google sign-in (the account itself comes from Google). */
-export const studentDetailsSchema = studentProfileFields
-  .omit({ email: true, password: true })
-  .superRefine(checkSectionForDepartment)
-  .transform(deriveYearLevel);
+export const studentDetailsSchema = studentProfileFields.superRefine(checkSectionForDepartment).transform(deriveYearLevel);
 export type StudentDetailsInput = z.input<typeof studentDetailsSchema>;
 export type StudentDetails = z.output<typeof studentDetailsSchema>;
 

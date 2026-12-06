@@ -1,4 +1,5 @@
 import { ok, fail, handle } from "@/lib/api";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { requirePermission } from "@/lib/auth/session";
 import { reissueSchema, revokeSchema } from "@/lib/schemas";
 import { staffReissueCredential, revokeCredentials } from "@/lib/services/credentials";
@@ -8,6 +9,7 @@ export const runtime = "nodejs";
 
 export const POST = handle("credentials-reissue", async (req: NextRequest) => {
   const staff = await requirePermission("credentials.manage");
+  if (!(await checkRateLimit("manual", staff.profileId, false))) return fail(429, "RATE_LIMITED", "Too many requests. Please slow down.");
   const { searchParams } = new URL(req.url);
   const sub = searchParams.get("action") ?? "reissue";
 
