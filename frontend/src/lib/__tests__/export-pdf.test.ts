@@ -13,6 +13,8 @@ class Forbidden extends Error {}
 const requirePermission = vi.fn();
 const checkRateLimit = vi.fn();
 const getEventById = vi.fn();
+const sendMail = vi.fn();
+const createTransport = vi.fn(() => ({ sendMail }));
 let resolve: (c: DbCall) => DbResult = () => ({});
 const fake = makeFakeDb((c) => resolve(c));
 
@@ -20,6 +22,7 @@ vi.mock("@/lib/auth/session", () => ({ requirePermission, AuthError: Forbidden }
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit }));
 vi.mock("@/lib/services/events", () => ({ getEventById }));
 vi.mock("@/lib/supabase/server", () => ({ createAdminClient: () => fake.db }));
+vi.mock("nodemailer", () => ({ createTransport }));
 
 const { POST } = await import("@/app/api/reports/export/route");
 const { GET: startVerify } = await import("@/app/api/auth/export-verify/route");
@@ -175,6 +178,15 @@ describe("export verification helpers", () => {
     expect(ev.checkExportEmail(email, verified, allowStudents as boolean)).toBe(result);
   });
 
+  it("only lets listed accounts verify when an allowlist is set", () => {
+    const allowed = ["ajdcruz.student@ua.edu.ph", "maria@ua.edu.ph"];
+    expect(ev.checkExportEmail("AJDCruz.Student@ua.edu.ph", true, false, allowed)).toBe("ok");
+    expect(ev.checkExportEmail("maria@ua.edu.ph", true, true, allowed)).toBe("ok");
+    expect(ev.checkExportEmail("juan@ua.edu.ph", true, true, allowed)).toBe("not_allowed");
+    expect(ev.checkExportEmail("ajdcruz.student@ua.edu.ph", false, true, allowed)).toBe("unverified");
+    expect(ev.checkExportEmail("ajdcruz@gmail.com", true, true, allowed)).toBe("domain");
+  });
+
   it("uses Google's name, else one formatted from the address", () => {
     expect(ev.verifiedNameFrom("  Maria   Santos ", "x@ua.edu.ph")).toBe("Maria Santos");
     expect(ev.verifiedNameFrom(undefined, "maria.dela-cruz@ua.edu.ph")).toBe("Maria Dela Cruz");
@@ -264,7 +276,13 @@ describe("GET /api/auth/export-verify/callback", () => {
     vi.stubEnv("GOOGLE_OAUTH_CLIENT_ID", "client-id");
     vi.stubEnv("GOOGLE_OAUTH_CLIENT_SECRET", "client-secret");
     vi.stubEnv("RESEND_API_KEY", "");
+    vi.stubEnv("SMTP_USER", "");
+    vi.stubEnv("SMTP_PASS", "");
+    vi.stubEnv("EXPORT_EMAIL_FROM", "");
     vi.stubEnv("EXPORT_ALLOW_STUDENT_EMAILS", "");
+    vi.stubEnv("EXPORT_ALLOWED_EMAILS", "");
+    sendMail.mockReset().mockResolvedValue({ messageId: "m1" });
+    createTransport.mockClear();
     google = { email: "Maria.Santos@ua.edu.ph", email_verified: true, name: "Maria Santos" };
     fetchMock = vi.fn(async (url: string) => {
       if (url === ev.GOOGLE_TOKEN_URL) return Response.json({ access_token: "at" });
@@ -328,6 +346,45 @@ describe("GET /api/auth/export-verify/callback", () => {
     expect(body).toMatchObject({ from: "AttendSure <no-reply@example.edu>", to: ["maria.santos@ua.edu.ph"] });
     expect(body.text).toMatch(/[A-Z0-9]{4}-[A-Z0-9]{4}/);
     expect(codeLog).not.toHaveBeenCalled();
+  });
+
+  it("emails the code through SMTP (e.g. a Gmail app password) when configured, ahead of Resend", async () => {
+    vi.stubEnv("SMTP_USER", "attendsure.mailer@gmail.com");
+    vi.stubEnv("SMTP_PASS", "abcd efgh ijkl mnop");
+    vi.stubEnv("RESEND_API_KEY", "re_test");
+    const res = await callback();
+    expect(location(res)).toContain("exportVerify=sent");
+    expect(createTransport).toHaveBeenCalledWith({
+      host: "smtp.gmail.com",
+      port: 465,
+      secure: true,
+      auth: { user: "attendsure.mailer@gmail.com", pass: "abcdefghijklmnop" },
+    });
+    expect(sendMail).toHaveBeenCalledWith(
+      expect.objectContaining({ from: "AttendSure <attendsure.mailer@gmail.com>", to: "maria.santos@ua.edu.ph", text: expect.stringMatching(/[A-Z0-9]{4}-[A-Z0-9]{4}/) }),
+    );
+    expect(fetchMock.mock.calls.some(([u]) => u === ev.RESEND_URL)).toBe(false);
+    expect(codeLog).not.toHaveBeenCalled();
+  });
+
+  it("refuses a Google account that isn't on EXPORT_ALLOWED_EMAILS, without storing or sending a code", async () => {
+    vi.stubEnv("EXPORT_ALLOWED_EMAILS", "ajdcruz.student@ua.edu.ph, cjbmangune.student@ua.edu.ph");
+    const res = await callback();
+    expect(location(res)).toContain("exportVerify=error&exportVerifyError=not_allowed");
+    expect(inserted()).toBeUndefined();
+    expect(codeLog).not.toHaveBeenCalled();
+
+    google = { email: "CJBMangune.student@ua.edu.ph", email_verified: true };
+    expect(location(await callback())).toContain("exportVerify=sent");
+  });
+
+  it("returns an error and no verifier when SMTP rejects the message", async () => {
+    vi.stubEnv("SMTP_USER", "attendsure.mailer@gmail.com");
+    vi.stubEnv("SMTP_PASS", "wrong");
+    sendMail.mockRejectedValue(new Error("Invalid login: 535-5.7.8 Username and Password not accepted"));
+    const res = await callback();
+    expect(location(res)).toContain("exportVerify=error&exportVerifyError=email");
+    expect(res.headers.get("set-cookie")).not.toMatch(/as_export_verifier=[^;]/);
   });
 
   it("returns an error and no verifier when the email can't be sent", async () => {

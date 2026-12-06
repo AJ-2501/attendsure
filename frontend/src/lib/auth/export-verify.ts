@@ -136,17 +136,19 @@ export function accessCodeMatches(code: string, storedHash: string): boolean {
   return a.length === b.length && a.length > 0 && timingSafeEqual(a, b);
 }
 
-export type ExportEmailCheck = "ok" | "unverified" | "domain" | "student";
+export type ExportEmailCheck = "ok" | "unverified" | "domain" | "student" | "not_allowed";
 
 /**
  * Google's userinfo must vouch for a @ua.edu.ph address (the `hd` hint on the consent screen can be bypassed,
- * so this is the real check). With EXPORT_ALLOW_STUDENT_EMAILS=false, *.student@ua.edu.ph accounts are refused.
+ * so this is the real check). With EXPORT_ALLOW_STUDENT_EMAILS=false, *.student@ua.edu.ph accounts are refused;
+ * with EXPORT_ALLOWED_EMAILS set, only the listed accounts pass.
  */
-export function checkExportEmail(email: unknown, emailVerified: unknown, allowStudentEmails: boolean): ExportEmailCheck {
+export function checkExportEmail(email: unknown, emailVerified: unknown, allowStudentEmails: boolean, allowedEmails: readonly string[] = []): ExportEmailCheck {
   if (typeof email !== "string") return "domain";
   const e = email.trim().toLowerCase();
   if (!/^[^\s@]+@ua\.edu\.ph$/.test(e)) return "domain";
   if (emailVerified !== true) return "unverified";
+  if (allowedEmails.length > 0) return allowedEmails.includes(e) ? "ok" : "not_allowed";
   if (!allowStudentEmails && e.endsWith(".student@ua.edu.ph")) return "student";
   return "ok";
 }
@@ -166,49 +168,63 @@ export function verifiedNameFrom(name: unknown, email: string): string {
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-/** Whether a code can be delivered at all: production needs Resend; development falls back to the console. */
+/** Whether a code can be delivered at all: production needs SMTP or Resend; development falls back to the console. */
 export function canDeliverAccessCode(): boolean {
   const cfg = exportVerifyEnv();
-  return Boolean(cfg.resendApiKey) || !cfg.isProduction;
+  return Boolean(cfg.smtp || cfg.resendApiKey) || !cfg.isProduction;
 }
 
 /**
- * Email the access code. Without RESEND_API_KEY outside production, the code is printed to the server console
- * so the flow can be tested locally; in production that is "unavailable" and the caller fails closed.
+ * Email the access code, through SMTP (SMTP_USER + SMTP_PASS, e.g. a Gmail app password) when set, else
+ * Resend. With neither outside production, the code is printed to the server console so the flow can be
+ * tested locally; in production that is "unavailable" and the caller fails closed.
  */
 export async function sendAccessCodeEmail(to: string, name: string, code: string): Promise<"sent" | "logged" | "unavailable"> {
   const cfg = exportVerifyEnv();
   const pretty = `${code.slice(0, 4)}-${code.slice(4)}`;
-  if (!cfg.resendApiKey) {
+  if (!cfg.smtp && !cfg.resendApiKey) {
     if (cfg.isProduction) return "unavailable";
     // Development only: never reached in production.
-    console.info(`[export-verify] Access code for ${to}: ${pretty} (RESEND_API_KEY is not set, so it was not emailed)`);
+    console.info(`[export-verify] Access code for ${to}: ${pretty} (no SMTP or Resend configured, so it was not emailed)`);
     return "logged";
   }
   const minutes = Math.round(ACCESS_CODE_TTL_MS / 60_000);
+  const message = {
+    from: cfg.emailFrom,
+    subject: `AttendSure export access code: ${pretty}`,
+    text:
+      `Hi ${name},\n\nYour one-time AttendSure export access code is ${pretty}.\n` +
+      `It expires in ${minutes} minutes and works for a single PDF export.\n\n` +
+      `If you didn't ask to export attendance records, ignore this email; no export happens without the code.`,
+    html:
+      `<p>Hi ${escapeHtml(name)},</p>` +
+      `<p>Your one-time AttendSure export access code is:</p>` +
+      `<p style="font-size:28px;font-weight:700;letter-spacing:4px;font-family:monospace">${pretty}</p>` +
+      `<p>It expires in ${minutes} minutes and works for a single PDF export.</p>` +
+      `<p style="color:#4b6362">If you didn't ask to export attendance records, ignore this email; no export happens without the code.</p>`,
+  };
   try {
+    if (cfg.smtp) {
+      const { createTransport } = await import("nodemailer");
+      const transport = createTransport({
+        host: cfg.smtp.host,
+        port: cfg.smtp.port,
+        secure: cfg.smtp.port === 465,
+        auth: { user: cfg.smtp.user, pass: cfg.smtp.pass },
+      });
+      await transport.sendMail({ ...message, to });
+      return "sent";
+    }
     const res = await fetch(RESEND_URL, {
       method: "POST",
       headers: { Authorization: `Bearer ${cfg.resendApiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        from: cfg.emailFrom,
-        to: [to],
-        subject: `AttendSure export access code: ${pretty}`,
-        text:
-          `Hi ${name},\n\nYour one-time AttendSure export access code is ${pretty}.\n` +
-          `It expires in ${minutes} minutes and works for a single PDF export.\n\n` +
-          `If you didn't ask to export attendance records, ignore this email; no export happens without the code.`,
-        html:
-          `<p>Hi ${escapeHtml(name)},</p>` +
-          `<p>Your one-time AttendSure export access code is:</p>` +
-          `<p style="font-size:28px;font-weight:700;letter-spacing:4px;font-family:monospace">${pretty}</p>` +
-          `<p>It expires in ${minutes} minutes and works for a single PDF export.</p>` +
-          `<p style="color:#4b6362">If you didn't ask to export attendance records, ignore this email; no export happens without the code.</p>`,
-      }),
+      body: JSON.stringify({ ...message, to: [to] }),
       cache: "no-store",
     });
     if (!res.ok) {
-      log.error("export_code_email_failed", { status: res.status });
+      // Resend's reason (e.g. "You can only send testing emails to your own email address") explains most failures.
+      const detail = (await res.text().catch(() => "")).slice(0, 300);
+      log.error("export_code_email_failed", { status: res.status, detail });
       return "unavailable";
     }
     return "sent";

@@ -95,7 +95,7 @@ export const GET = handle("export-verify-callback", async (req: NextRequest) => 
     log.warn("export_verify_userinfo_failed", { status: infoRes.status });
     return back("oauth");
   }
-  const check = checkExportEmail(info.email, info.email_verified, cfg.allowStudentEmails);
+  const check = checkExportEmail(info.email, info.email_verified, cfg.allowStudentEmails, cfg.allowedEmails);
   if (check !== "ok") return back(check);
   const verifiedEmail = (info.email as string).trim().toLowerCase();
   const verifiedName = verifiedNameFrom(info.name, verifiedEmail);

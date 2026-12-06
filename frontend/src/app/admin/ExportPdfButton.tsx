@@ -15,6 +15,7 @@ const VERIFY_ERRORS: Record<string, string> = {
   cancelled: "Google verification was cancelled. Verify again when you're ready.",
   domain: "Use your @ua.edu.ph Google account. Personal Google accounts can't verify exports.",
   student: "Student accounts can't verify exports. Use your staff or faculty @ua.edu.ph Google account.",
+  not_allowed: "This Google account isn't allowed to export attendance. Use an account your administrator has approved.",
   unverified: "Google hasn't verified this email address. Use a verified @ua.edu.ph account.",
   state: "That verification expired or was started in another tab. Please verify again.",
   email: "The access code couldn't be emailed right now. Try again in a few minutes.",
