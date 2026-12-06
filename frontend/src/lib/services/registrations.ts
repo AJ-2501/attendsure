@@ -3,7 +3,7 @@ import { cache } from "react";
 import { createAdminClient } from "@/lib/supabase/server";
 import { FIELD, tdesDecrypt, tdesEncrypt } from "@/lib/crypto/tdes";
 import { newAccessToken, newQrCredential, newReferenceCode, sha256Hex, studentIdDigest } from "@/lib/crypto/tokens";
-import { buildRegistrationSchema, normalizeStudentId, withFixedRules, type RegistrationRules } from "@/lib/schemas";
+import { buildRegistrationSchema, normalizeStudentId, resolveLegacyDepartment, withFixedRules, type RegistrationRules } from "@/lib/schemas";
 import { serverEnv } from "@/lib/env";
 import type { AttendanceRow, CredentialRow, EventRow, RegistrationRow } from "@/lib/types";
 
@@ -32,7 +32,7 @@ export async function registerParticipant(raw: unknown): Promise<RegisterResult>
   const { data: event } = await db.from("events").select("*").eq("id", eventId).maybeSingle<EventRow>();
   if (!event || event.status !== "published") return { ok: false, code: "EVENT_NOT_AVAILABLE" };
 
-  const parsed = buildRegistrationSchema(rulesFor(event)).safeParse(raw);
+  const parsed = buildRegistrationSchema(rulesFor(event)).safeParse(resolveLegacyDepartment(raw));
   if (!parsed.success) {
     return { ok: false, code: "VALIDATION_ERROR", fields: parsed.error.flatten().fieldErrors as Record<string, string[]> };
   }

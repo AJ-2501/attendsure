@@ -6,7 +6,8 @@
 -- fails, nothing is changed.
 --
 -- Contains, in order: 20261019000003, 20261019000004, 20261019000005, 20261108000006, 20261108000007,
--- 20261108000008, 20261110000009, 20261112000010, 20261205000012, 20261206000013.
+-- 20261108000008, 20261110000009, 20261112000010, 20261205000012, 20261206000013,
+-- 20261206000015, 20261206000016.
 -- =============================================================================
 begin;
 
@@ -403,6 +404,119 @@ begin
   end if;
 
   return jsonb_build_object('ok', true, 'code', 'ISSUED', 'expires_at', exp, 'revoked_count', revoked);
+end $$;
+
+-- ----------------------------------------------------------------------------
+-- 20261206000015_participant_list_view.sql
+-- ----------------------------------------------------------------------------
+-- Order the admin Participants list by attendance progress across all pages.
+-- PostgREST can only order by a parent's own columns, not by an embedded attendance_records column,
+-- so the list reads this view: one row per registration with its attendance flattened in and a
+-- status_rank to sort on (1 Completed, 2 Timed in, 3 Not arrived, 4 Cancelled).
+-- security_invoker: the view applies the caller's RLS on registrations / attendance_records instead of
+-- the owner's, and only the server (service role) may read it.
+
+create or replace view public.participant_list_view
+with (security_invoker = true) as
+select
+  r.id,
+  r.event_id,
+  r.reference_code,
+  r.participant_name_encrypted,
+  r.student_id_encrypted,
+  r.student_id_lookup_digest,
+  r.section,
+  r.year_level,
+  r.department,
+  r.registration_status,
+  r.registered_at,
+  a.time_in_at,
+  a.time_out_at,
+  a.status as attendance_status,
+  case
+    when r.registration_status = 'cancelled' then 4
+    when a.status = 'completed' then 1
+    when a.status = 'checked_in' then 2
+    else 3 -- 'absent', or no attendance record yet
+  end as status_rank
+from public.registrations r
+left join public.attendance_records a on a.registration_id = r.id;
+
+revoke all on public.participant_list_view from anon, authenticated;
+grant select on public.participant_list_view to service_role;
+
+-- ----------------------------------------------------------------------------
+-- 20261206000016_backfill_legacy_department.sql
+-- ----------------------------------------------------------------------------
+-- backfill the retired "College of Nursing and Pharmacy" (and missing) departments.
+--
+-- 20261112000010 folded every department into the combined college, which no longer exists: the
+-- department filters and CSV exports match "College of Nursing" / "College of Pharmacy" only, so those
+-- registrations and profiles were invisible to them. The college follows from the section:
+--   BSN-*            -> College of Nursing
+--   PHARMA-*, BSP-*  -> College of Pharmacy
+-- Rows whose section matches neither keep their value (reported below) and are fixed by hand.
+
+-- One rule for the backfill and the trigger below. NULL when the section doesn't identify a college.
+create or replace function public.department_for_section(p_section text)
+returns text language sql immutable set search_path = public as $$
+  select case
+    when upper(btrim(p_section)) like 'BSN-%' then 'College of Nursing'
+    when upper(btrim(p_section)) like 'PHARMA-%' or upper(btrim(p_section)) like 'BSP-%' then 'College of Pharmacy'
+  end
+$$;
+
+update public.registrations
+   set department = public.department_for_section(section)
+ where (department is null or lower(btrim(department)) = 'college of nursing and pharmacy')
+   and public.department_for_section(section) is not null;
+
+update public.profiles
+   set department = public.department_for_section(section)
+ where (department is null or lower(btrim(department)) = 'college of nursing and pharmacy')
+   and public.department_for_section(section) is not null;
+
+-- Never store the combined college again, whatever writes it (old app version, SQL, RPC): resolve it from
+-- the section. When the section doesn't say, an update keeps the previous value (so re-running
+-- 20261112000010 can't wipe a real college) and an insert stores none. Only fires when department/section
+-- is written, so unrelated updates (cancelling, linking) are untouched and never fail.
+create or replace function public._resolve_legacy_department()
+returns trigger language plpgsql set search_path = public as $$
+begin
+  if new.department is not null and lower(btrim(new.department)) = 'college of nursing and pharmacy' then
+    new.department := coalesce(
+      public.department_for_section(new.section),
+      case when tg_op = 'UPDATE' then old.department end
+    );
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists registrations_resolve_legacy_department on public.registrations;
+create trigger registrations_resolve_legacy_department
+  before insert or update of department, section on public.registrations
+  for each row execute function public._resolve_legacy_department();
+
+drop trigger if exists profiles_resolve_legacy_department on public.profiles;
+create trigger profiles_resolve_legacy_department
+  before insert or update of department, section on public.profiles
+  for each row execute function public._resolve_legacy_department();
+
+-- Internal helpers: not callable through the API.
+revoke all on function public.department_for_section(text) from public, anon, authenticated;
+revoke all on function public._resolve_legacy_department() from public, anon, authenticated;
+
+-- What's left for a manual fix (shown under "Messages" in the SQL Editor).
+do $$
+declare
+  regs int;
+  profs int;
+begin
+  select count(*) into regs from public.registrations
+   where department is null or lower(btrim(department)) = 'college of nursing and pharmacy';
+  select count(*) into profs from public.profiles
+   where role = 'student' and (department is null or lower(btrim(department)) = 'college of nursing and pharmacy');
+  raise notice 'Departments still unresolved (section matches no college): % registrations, % student profiles', regs, profs;
 end $$;
 
 -- Make the API pick up the new columns and functions immediately.

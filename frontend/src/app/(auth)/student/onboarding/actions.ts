@@ -3,7 +3,7 @@ import { getAuthDisplayName, getSessionProfile } from "@/lib/auth/session";
 import { isStaffRole } from "@/lib/auth/permissions";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { safeNext } from "@/lib/safe-next";
-import { studentDetailsSchema, verifiedGoogleName } from "@/lib/schemas";
+import { resolveLegacyDepartment, studentDetailsSchema, verifiedGoogleName } from "@/lib/schemas";
 import { completeStudentRegistration, registerFromProfile } from "@/lib/services/students";
 
 export type OnboardingResult =
@@ -33,7 +33,7 @@ export async function completeOnboardingAction(raw: unknown): Promise<Onboarding
   if (!allowed) return { ok: false, message: "Too many attempts. Please wait 15 minutes and try again." };
 
   const googleName = verifiedGoogleName(authName);
-  const parsed = studentDetailsSchema.safeParse({ ...input, fullName: googleName ?? input.fullName });
+  const parsed = studentDetailsSchema.safeParse(resolveLegacyDepartment({ ...input, fullName: googleName ?? input.fullName }));
   if (!parsed.success) {
     return { ok: false, message: "Please check the highlighted fields.", fields: parsed.error.flatten().fieldErrors as Record<string, string[]> };
   }

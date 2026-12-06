@@ -3,13 +3,15 @@ import { useState, useTransition } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { clsx } from "clsx";
 import { ChevronDown, Filter, Loader2, Search, X } from "lucide-react";
-import { DEPARTMENTS, type Department } from "@/lib/schemas";
+import { DEPARTMENTS, YEAR_LEVELS, type Department, type YearLevel } from "@/lib/schemas";
 import {
   hasActiveFilters,
+  NO_PARTICIPANT_FILTERS,
   PARTICIPANT_STATUSES,
   participantsQuery,
   sameFilters,
   sectionAfterDepartmentChange,
+  sectionAfterYearLevelChange,
   sectionGroupsFor,
   STATUS_LABEL,
   type ParticipantFilterValues,
@@ -20,6 +22,7 @@ interface Props {
   activeEventId: string;
   q: string;
   department: Department | "";
+  yearLevel: YearLevel | "";
   section: string;
   status: string;
 }
@@ -32,7 +35,7 @@ const Chevron = () => (
  * Participant filters. Changes are staged here and only take effect on "Apply filters" (or Enter),
  * so an admin can set several filters at once; "Clear" resets and applies straight away.
  */
-export default function ParticipantFilters({ events, activeEventId, q, department, section, status }: Props) {
+export default function ParticipantFilters({ events, activeEventId, q, department, yearLevel, section, status }: Props) {
   const router = useRouter();
   const pathname = usePathname();
   const [pending, startTransition] = useTransition();
@@ -40,11 +43,18 @@ export default function ParticipantFilters({ events, activeEventId, q, departmen
   const [selectedEvent, setSelectedEvent] = useState(activeEventId);
   const [searchQuery, setSearchQuery] = useState(q);
   const [departmentFilter, setDepartmentFilter] = useState<Department | "">(department);
+  const [yearLevelFilter, setYearLevelFilter] = useState<YearLevel | "">(yearLevel);
   const [sectionFilter, setSectionFilter] = useState(section);
   const [statusFilter, setStatusFilter] = useState(status);
 
-  const applied: ParticipantFilterValues = { q, department, section, status };
-  const staged: ParticipantFilterValues = { q: searchQuery.trim(), department: departmentFilter, section: sectionFilter, status: statusFilter };
+  const applied: ParticipantFilterValues = { q, department, yearLevel, section, status };
+  const staged: ParticipantFilterValues = {
+    q: searchQuery.trim(),
+    department: departmentFilter,
+    yearLevel: yearLevelFilter,
+    section: sectionFilter,
+    status: statusFilter,
+  };
   const dirty = selectedEvent !== activeEventId || !sameFilters(staged, applied);
   const showDirtyNote = dirty && !pending;
   const canClear = hasActiveFilters(applied) || hasActiveFilters(staged);
@@ -57,12 +67,12 @@ export default function ParticipantFilters({ events, activeEventId, q, departmen
   }
 
   function clearAll() {
-    const none = { q: "", department: "", section: "", status: "" } as const;
     setSearchQuery("");
     setDepartmentFilter("");
+    setYearLevelFilter("");
     setSectionFilter("");
     setStatusFilter("");
-    go(selectedEvent, none);
+    go(selectedEvent, NO_PARTICIPANT_FILTERS);
   }
 
   return (
@@ -121,7 +131,7 @@ export default function ParticipantFilters({ events, activeEventId, q, departmen
         )}
       </div>
 
-      <div className="col-span-2 lg:col-span-4 min-w-0">
+      <div className="col-span-2 lg:col-span-3 min-w-0">
         <label htmlFor="f-department" className="label">College / department</label>
         <div className="relative">
           <select
@@ -142,12 +152,33 @@ export default function ParticipantFilters({ events, activeEventId, q, departmen
           <Chevron />
         </div>
       </div>
-      <div className="min-w-0 lg:col-span-4">
+      <div className="min-w-0 lg:col-span-3">
+        <label htmlFor="f-year" className="label">Year level</label>
+        <div className="relative">
+          <select
+            id="f-year"
+            name="yearLevel"
+            value={yearLevelFilter}
+            onChange={(e) => {
+              const next = e.target.value as YearLevel | "";
+              setYearLevelFilter(next);
+              // A section from another year no longer fits: clear it.
+              setSectionFilter((s) => sectionAfterYearLevelChange(s, next));
+            }}
+            className="input appearance-none pr-9"
+          >
+            <option value="">All year levels</option>
+            {YEAR_LEVELS.map((y) => <option key={y} value={y}>{y}</option>)}
+          </select>
+          <Chevron />
+        </div>
+      </div>
+      <div className="min-w-0 lg:col-span-3">
         <label htmlFor="f-section" className="label">Section</label>
         <div className="relative">
           <select id="f-section" name="section" value={sectionFilter} onChange={(e) => setSectionFilter(e.target.value)} className="input appearance-none pr-9">
             <option value="">All sections</option>
-            {sectionGroupsFor(departmentFilter).map((g) => (
+            {sectionGroupsFor(departmentFilter, yearLevelFilter).map((g) => (
               <optgroup key={g.label} label={g.label}>
                 {g.sections.map((s) => <option key={s} value={s}>{s}</option>)}
               </optgroup>
@@ -156,7 +187,7 @@ export default function ParticipantFilters({ events, activeEventId, q, departmen
           <Chevron />
         </div>
       </div>
-      <div className="min-w-0 lg:col-span-4">
+      <div className="col-span-2 lg:col-span-3 min-w-0">
         <label htmlFor="f-status" className="label">Status</label>
         <div className="relative">
           <select id="f-status" name="status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="input appearance-none pr-9">

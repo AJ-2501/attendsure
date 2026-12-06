@@ -5,11 +5,11 @@ import { hashScannedToken } from "@/lib/crypto/tokens";
 import { FIELD, tdesDecrypt, type FieldKey } from "@/lib/crypto/tdes";
 import { getEventById } from "@/lib/services/events";
 import { formatCsvDateTime } from "@/lib/time";
-import type { ParticipantFilterValues } from "@/lib/participant-filters";
+import { NO_PARTICIPANT_FILTERS, type ParticipantFilterValues } from "@/lib/participant-filters";
+import { DEPARTMENTS, SECTION_GROUPS_BY_DEPARTMENT, YEAR_LEVELS } from "@/lib/schemas";
 import { applyParticipantFilters, attendanceEmbed } from "@/lib/services/participant-query";
 import type { AttendanceRow, EventStats, RegistrationRow } from "@/lib/types";
 
-const NO_FILTERS: ParticipantFilterValues = { q: "", department: "", section: "", status: "" };
 /** CSV rows end in CRLF (RFC 4180), which spreadsheet apps expect. */
 const CRLF = "\r\n";
 
@@ -126,6 +126,82 @@ export async function getSectionBreakdown(eventId: string, dimension: "section" 
   return (data ?? []) as { label: string; registered: number; timed_in: number; timed_out: number }[];
 }
 
+export type BreakdownRow = { label: string; registered: number; timed_in: number; timed_out: number };
+export type ReportFilterValues = Pick<ParticipantFilterValues, "department" | "yearLevel" | "section">;
+type ReportRow = { department: string | null; year_level: string | null; section: string | null; time_in_at: string | null; time_out_at: string | null };
+
+/** PostgREST returns at most this many rows per request (Supabase's default max-rows). */
+const REPORT_PAGE = 1000;
+const NO_GROUP = "(none)";
+// Groups in the order the forms list them; anything else (legacy values, "(none)") after, alphabetically.
+const SECTION_ORDER = DEPARTMENTS.flatMap((d) => SECTION_GROUPS_BY_DEPARTMENT[d].flatMap((g) => g.sections));
+const KNOWN_ORDER: Record<"department" | "year_level" | "section", readonly string[]> = { department: DEPARTMENTS, year_level: YEAR_LEVELS, section: SECTION_ORDER };
+
+function breakdown(rows: ReportRow[], key: keyof typeof KNOWN_ORDER): BreakdownRow[] {
+  const groups = new Map<string, BreakdownRow>();
+  for (const r of rows) {
+    const label = r[key]?.trim() || NO_GROUP;
+    const g = groups.get(label) ?? { label, registered: 0, timed_in: 0, timed_out: 0 };
+    g.registered++;
+    if (r.time_in_at) g.timed_in++;
+    if (r.time_out_at) g.timed_out++;
+    groups.set(label, g);
+  }
+  const rank = (label: string) => {
+    const i = KNOWN_ORDER[key].indexOf(label);
+    return i === -1 ? Number.MAX_SAFE_INTEGER : i;
+  };
+  return [...groups.values()].sort((a, b) => rank(a.label) - rank(b.label) || a.label.localeCompare(b.label));
+}
+
+/**
+ * Reports for one event, narrowed by college / year level / section: totals plus the per-college,
+ * per-section and per-year breakdowns, all from the same rows so the numbers always agree. Reads only
+ * non-PII columns of participant_list_view (nothing is decrypted). Cancelled registrations don't count;
+ * `matching` also includes them, so it equals the number of rows a CSV export of these filters holds.
+ */
+export async function getFilteredEventReport(eventId: string, filters: Partial<ReportFilterValues> = {}) {
+  const db = createAdminClient();
+  // Exact matches only (event_id + the chosen college / year level / section).
+  const matches: [string, string][] = [["event_id", eventId]];
+  if (filters.department) matches.push(["department", filters.department]);
+  if (filters.yearLevel) matches.push(["year_level", filters.yearLevel]);
+  if (filters.section) matches.push(["section", filters.section]);
+
+  // Every non-cancelled row, page by page (a large event exceeds one response), plus the export's row count.
+  async function allRows(): Promise<ReportRow[]> {
+    const rows: ReportRow[] = [];
+    for (let from = 0; ; from += REPORT_PAGE) {
+      let q = db.from("participant_list_view").select("department, year_level, section, time_in_at, time_out_at");
+      for (const [column, value] of matches) q = q.eq(column, value);
+      const { data, error } = await q
+        .neq("registration_status", "cancelled")
+        .order("id")
+        .range(from, from + REPORT_PAGE - 1)
+        .returns<ReportRow[]>();
+      if (error) throw error;
+      rows.push(...(data ?? []));
+      if (!data || data.length < REPORT_PAGE) return rows;
+    }
+  }
+  let countQuery = db.from("participant_list_view").select("id", { count: "exact", head: true });
+  for (const [column, value] of matches) countQuery = countQuery.eq(column, value);
+  const [rows, { count, error }] = await Promise.all([allRows(), countQuery]);
+  if (error) throw error;
+
+  return {
+    stats: {
+      registered: rows.length,
+      timed_in: rows.filter((r) => r.time_in_at).length,
+      timed_out: rows.filter((r) => r.time_out_at).length,
+    },
+    matching: count ?? rows.length,
+    departmentData: breakdown(rows, "department"),
+    sectionData: breakdown(rows, "section"),
+    yearData: breakdown(rows, "year_level"),
+  };
+}
+
 export async function getAuditLog(eventId: string, page = 1, pageSize = 25) {
   const db = createAdminClient();
   const from = (page - 1) * pageSize;
@@ -148,6 +224,40 @@ export function csvCell(value: unknown): string {
   return `"${s.replace(/"/g, '""')}"`;
 }
 
+const NAME_SUFFIX = /^(jr|sr|ii|iii|iv|v)\.?$/i;
+/** Particles that belong to the surname: "Juan Dela Cruz" files under "Dela Cruz", "Ana de los Reyes" under "de los Reyes". */
+const SURNAME_PARTICLES = new Set(["de", "del", "dela", "delos", "san", "sta", "sta.", "santa"]);
+
+/**
+ * The part of a full name to alphabetize by. "Cruz, Juan" -> "Cruz"; otherwise the last word, without
+ * a trailing Jr./Sr./II-V and with compound particles kept ("Juan P. Dela Cruz Jr." -> "Dela Cruz").
+ * The first word is always treated as a given name, so a one- or two-word name never loses its surname.
+ */
+export function surnameSortKey(fullName: string): string {
+  let name = fullName.replace(/\s+/g, " ").trim();
+  const comma = name.indexOf(",");
+  if (comma !== -1) {
+    const after = name.slice(comma + 1).trim();
+    // "Juan Dela Cruz, Jr." is a suffix after the comma, not "Surname, Given".
+    if (!after.split(" ").every((w) => NAME_SUFFIX.test(w))) return name.slice(0, comma).trim();
+    name = name.slice(0, comma).trim();
+  }
+  const words = name.split(" ").filter(Boolean);
+  while (words.length > 1 && NAME_SUFFIX.test(words[words.length - 1])) words.pop();
+  if (words.length <= 1) return words[0] ?? "";
+  let start = words.length - 1;
+  for (;;) {
+    const prev = words[start - 1]?.toLowerCase();
+    if (start - 2 >= 1 && (prev === "la" || prev === "los") && words[start - 2].toLowerCase() === "de") start -= 2;
+    else if (start - 1 >= 1 && prev !== undefined && SURNAME_PARTICLES.has(prev)) start -= 1;
+    else break;
+  }
+  return words.slice(start).join(" ");
+}
+
+// Case- and accent-insensitive ("dela Cruz" = "Dela Cruz", "Peña" next to "Pena"); same as localeCompare(…, "en", { sensitivity: "base" }).
+const byName = new Intl.Collator("en", { sensitivity: "base" });
+
 /** Decrypt one field for the export; a damaged value becomes a marker instead of failing the whole file. */
 function decryptCell(envelope: string, field: (typeof FIELD)[FieldKey]): string {
   try {
@@ -166,7 +276,7 @@ export const CSV_HEADER =
  */
 export async function exportAttendanceCsv(
   eventId: string,
-  filters: ParticipantFilterValues = NO_FILTERS,
+  filters: ParticipantFilterValues = NO_PARTICIPANT_FILTERS,
 ): Promise<{ csv: string; rowCount: number }> {
   const db = createAdminClient();
   // Same filter rules as the Participants list (participant-query.ts): the file holds exactly the rows on screen.
@@ -186,10 +296,17 @@ export async function exportAttendanceCsv(
   const list = data ?? [];
   const tz = event?.timezone ?? "Asia/Manila";
   const fmt = (iso: string | null | undefined) => formatCsvDateTime(iso, tz);
-  const rows = list.map((r) => {
+  // Alphabetical by surname, so the file reads like a class list (names only exist decrypted, so sort here).
+  const named = list
+    .map((r) => {
+      const name = decryptCell(r.participant_name_encrypted, FIELD.name);
+      return { r, name, key: surnameSortKey(name) };
+    })
+    .sort((a, b) => byName.compare(a.key, b.key) || byName.compare(a.name, b.name) || a.r.reference_code.localeCompare(b.r.reference_code));
+  const rows = named.map(({ r, name }) => {
     const att = Array.isArray(r.attendance_records) ? r.attendance_records[0] : r.attendance_records;
     return [
-      r.reference_code, decryptCell(r.participant_name_encrypted, FIELD.name), decryptCell(r.student_id_encrypted, FIELD.studentId),
+      r.reference_code, name, decryptCell(r.student_id_encrypted, FIELD.studentId),
       r.section, r.year_level ?? "", r.department ?? "",
       r.registration_status, fmt(att?.time_in_at), fmt(att?.time_out_at), att?.status ?? "", fmt(r.registered_at),
     ].map(csvCell).join(",");

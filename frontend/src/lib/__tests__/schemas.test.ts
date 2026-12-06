@@ -6,6 +6,7 @@ import {
   DEPARTMENTS,
   departmentOfSection,
   normalizeDepartment,
+  resolveLegacyDepartment,
   SECTION_GROUPS_BY_DEPARTMENT,
   sectionsOf,
   yearLevelFromSection,
@@ -155,6 +156,19 @@ describe("College / department and section mapping", () => {
     const optional = buildRegistrationSchema({ ...rules, requiredFields: { ...rules.requiredFields, department: false } });
     expect(optional.safeParse({ ...validReg, department: "", section: "PHARMA-2A" }).data).toMatchObject({ department: "College of Pharmacy", yearLevel: "2nd Year" });
     expect(optional.safeParse({ ...validReg, department: "", section: "BSCS 3-A" }).success).toBe(false);
+  });
+
+  it("resolves the legacy combined college from the section before validation (server side)", () => {
+    expect(resolveLegacyDepartment({ department: "College of Nursing and Pharmacy", section: "bsn-2b" })).toEqual({ department: "College of Nursing", section: "bsn-2b" });
+    expect(resolveLegacyDepartment({ department: "  college of nursing  and pharmacy ", section: "PHARMA-3A" })).toMatchObject({ department: "College of Pharmacy" });
+    // Unknown section: blank, so the (strict) schema asks the student to pick instead of storing the legacy value.
+    expect(resolveLegacyDepartment({ department: "College of Nursing and Pharmacy", section: "BSCS 3-A" })).toMatchObject({ department: "" });
+    // Anything else passes through untouched (same object).
+    const current = { department: "College of Pharmacy", section: "BSN-1A" };
+    expect(resolveLegacyDepartment(current)).toBe(current);
+    expect(resolveLegacyDepartment(null)).toBeNull();
+    // End to end with the registration schema: legacy in, a real college out.
+    expect(schema.safeParse(resolveLegacyDepartment({ ...validReg, department: "College of Nursing and Pharmacy", section: "PHARMA-2A" })).data).toMatchObject({ department: "College of Pharmacy" });
   });
 
   it("drops legacy saved values when prefilling a form", () => {

@@ -33,8 +33,8 @@ export default async function ParticipantsPage({
   const sp = await searchParams;
   const eventId = sp.event ?? "";
   // Unknown or mismatched college/section/status values from the URL are dropped here.
-  const filters = normalizeParticipantFilters({ q: sp.q, department: sp.department ?? "", section: sp.section, status: sp.status });
-  const { q, department, section, status } = filters;
+  const filters = normalizeParticipantFilters({ q: sp.q, department: sp.department ?? "", yearLevel: sp.yearLevel, section: sp.section, status: sp.status });
+  const { q, department, yearLevel, section, status } = filters;
   const filtered = hasActiveFilters(filters);
   const page = Math.max(1, Number(sp.page ?? 1));
 
@@ -43,12 +43,11 @@ export default async function ParticipantsPage({
       eventId: id,
       q: q || undefined,
       department: department || undefined,
+      yearLevel: yearLevel || undefined,
       section: section || undefined,
       status: status || undefined,
       page,
       pageSize: 25,
-      sort: "registered_at",
-      dir: "desc",
     });
   // Auth, the event list and (with ?event=) that event's rows all load in one parallel batch.
   const [staff, { events }, early] = await Promise.all([
@@ -99,6 +98,7 @@ export default async function ParticipantsPage({
         activeEventId={activeEventId}
         q={q}
         department={department}
+        yearLevel={yearLevel}
         section={section}
         status={status}
       />

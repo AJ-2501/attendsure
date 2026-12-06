@@ -78,6 +78,25 @@ export function departmentOfSection(section: string): Department | null {
   return DEPARTMENTS.find((d) => sectionsOf(d).includes(section)) ?? null;
 }
 
+/** The retired combined college. Never stored again: the schemas only accept DEPARTMENTS, and the DB rejects it. */
+export const LEGACY_DEPARTMENT = "College of Nursing and Pharmacy";
+
+export const isLegacyDepartment = (v: unknown): boolean =>
+  typeof v === "string" && v.replace(/\s+/g, " ").trim().toLowerCase() === LEGACY_DEPARTMENT.toLowerCase();
+
+/**
+ * Server-side, before validation: replace the legacy college with the one the section belongs to
+ * (blank when the section is unknown too, so validation asks the student to pick). Lets a stale saved
+ * profile or an old form register normally instead of failing, while the strict schemas stay unchanged.
+ */
+export function resolveLegacyDepartment<T>(raw: T): T {
+  if (!raw || typeof raw !== "object") return raw;
+  const r = raw as { department?: unknown; section?: unknown };
+  if (!isLegacyDepartment(r.department)) return raw;
+  const section = typeof r.section === "string" ? normalizeSection(r.section) : "";
+  return { ...raw, department: departmentOfSection(section) ?? "" };
+}
+
 /** "BSN-2B" → "2nd Year", "PHARMA-4A" → "4th Year"; null for anything that isn't a known section. */
 export function yearLevelFromSection(section: string): YearLevel | null {
   if (!departmentOfSection(section)) return null;

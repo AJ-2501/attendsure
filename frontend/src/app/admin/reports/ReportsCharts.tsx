@@ -8,21 +8,23 @@ const AttendanceBarChart = dynamic(() => import("./AttendanceBarChart"), {
   loading: () => <div className="h-[220px]" aria-hidden="true" />,
 });
 
-interface Props { sectionData: Row[]; yearData: Row[]; }
+interface Props { departmentData: Row[]; sectionData: Row[]; yearData: Row[]; }
 
 function AttendanceBar({ data, title }: { data: Row[]; title: string }) {
   if (!data.length) return null;
   return (
-    <div className="card p-5">
+    <section className="card p-5" aria-label={title}>
       <h3 className="font-semibold text-slate-700 mb-4">{title}</h3>
       <AttendanceBarChart data={data} />
-    </div>
+    </section>
   );
 }
 
-export default function ReportsCharts({ sectionData, yearData }: Props) {
+export default function ReportsCharts({ departmentData, sectionData, yearData }: Props) {
+  // Broadest grouping first: college, then section, then year level.
   return (
     <div className="space-y-6">
+      <AttendanceBar data={departmentData} title="By Department" />
       <AttendanceBar data={sectionData} title="By Section" />
       <AttendanceBar data={yearData} title="By Year Level" />
     </div>

@@ -6,6 +6,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { AlertTriangle, CheckCircle2, Loader2, Lock, LogOut, UserRound } from "lucide-react";
 import { STUDENT_ID_EXAMPLE, studentDetailsSchema, studentIdField, type StudentDetailsInput } from "@/lib/schemas";
 import DepartmentSectionFields, { sectionFitsDepartment } from "@/components/DepartmentSectionFields";
+import LockedValue from "@/components/LockedValue";
 import { createClient } from "@/lib/supabase/client";
 import { completeOnboardingAction } from "./actions";
 
@@ -149,13 +150,22 @@ export default function OnboardingForm({
           <UserRound className="w-[18px] h-[18px] text-brand-600" aria-hidden="true" /> Your details
         </legend>
         {googleName ? (
-          <Field
-            id="fullName"
-            label={<span className="inline-flex items-center gap-1.5">Full name <Lock className="w-3.5 h-3.5 text-[#4b6362]" aria-hidden="true" /></span>}
-            hint="From your Google account. It appears on your QR pass and attendance records."
-          >
-            <input id="fullName" {...register("fullName")} {...aria("fullName", true)} readOnly aria-readonly="true" className="input bg-[#eef4f3] text-[#23403f] cursor-default" />
-          </Field>
+          <div className="min-w-0">
+            {/* Not a <label>: there's no control to focus. */}
+            <p className="label inline-flex items-center gap-1.5">
+              Full name <Lock className="w-3.5 h-3.5 text-[#4b6362]" aria-hidden="true" />
+            </p>
+            <LockedValue value={googleName} describedBy="fullName-msg" />
+            {/* The form still holds (and validates/submits) the name. */}
+            <input type="hidden" {...register("fullName")} />
+            {errors.fullName?.message ? (
+              <p id="fullName-msg" className="field-error flex items-center gap-1.5" role="alert">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" /> {errors.fullName.message}
+              </p>
+            ) : (
+              <p id="fullName-msg" className="mt-1 text-xs text-[#4b6362]">From your Google account. It appears on your QR pass and attendance records.</p>
+            )}
+          </div>
         ) : (
           <Field id="fullName" label="Full name" hint="Your Google account has no full name. Enter it as on your school records — it can't be changed later." error={errors.fullName?.message}>
             <input id="fullName" {...register("fullName")} {...aria("fullName", true)} autoComplete="name" enterKeyHint="next" maxLength={120} className="input bg-[#f3f7f6]" placeholder="First and last name" />

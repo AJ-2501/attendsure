@@ -18,7 +18,7 @@ vi.mock("@/lib/services/events", () => ({ getEventById }));
 vi.mock("@/lib/supabase/server", () => ({ createAdminClient: () => fake.db }));
 
 const { POST } = await import("@/app/api/reports/export/route");
-const { csvCell, CSV_HEADER } = await import("@/lib/services/attendance");
+const { csvCell, CSV_HEADER, surnameSortKey } = await import("@/lib/services/attendance");
 
 const REG = {
   id: "r1",
@@ -46,6 +46,32 @@ describe("csvCell", () => {
   it("quotes plain values and escapes quotes", () => {
     expect(csvCell('Juan "JD" Cruz')).toBe('"Juan ""JD"" Cruz"');
     expect(csvCell(null)).toBe('""');
+  });
+});
+
+describe("surnameSortKey", () => {
+  it.each([
+    ["Juan Dela Cruz", "Dela Cruz"],
+    ["Juan P. Dela Cruz", "Dela Cruz"],
+    ["Maria Clara de la Cruz", "de la Cruz"],
+    ["Ana de los Reyes", "de los Reyes"],
+    ["Pedro Del Rosario", "Del Rosario"],
+    ["Jose San Juan", "San Juan"],
+    ["Rosa Sta. Maria", "Sta. Maria"],
+    ["Luz Santa Ana", "Santa Ana"],
+    ["Andres Bonifacio", "Bonifacio"],
+    ["Andres Bonifacio Jr.", "Bonifacio"],
+    ["Andres Bonifacio jr", "Bonifacio"],
+    ["Jose Rizal III", "Rizal"],
+    ["Juan Dela Cruz, Jr.", "Dela Cruz"],
+    ["Cruz, Juan", "Cruz"],
+    ["Dela Cruz, Juan P.", "Dela Cruz"],
+    ["  Juan   Santos  ", "Santos"],
+    ["Madonna", "Madonna"],
+    ["De Leon", "Leon"], // the first word is always a given name
+    ["", ""],
+  ])("files %o under %o", (name, key) => {
+    expect(surnameSortKey(name)).toBe(key);
   });
 });
 
@@ -112,13 +138,38 @@ describe("POST /api/reports/export", () => {
     expect(res.headers.get("Content-Disposition")).toMatch(/^attachment; filename="attendance-nursing-week-2026-\d{4}-\d{2}-\d{2}\.csv"$/);
 
     const csv = (await res.text()).replace(/^\uFEFF/, "");
-    const [header, row1, row2] = csv.split("\r\n");
-    expect(header).toBe(CSV_HEADER);
-    expect(header.startsWith("reference_code,name,student_id,")).toBe(true);
-    expect(header).not.toMatch(/_ref/);
-    expect(row1).toContain('"Juan Dela Cruz","2020001234"');
-    expect(row1).not.toContain("v1.");
-    expect(row2).toContain(`"'=CMD()"`);
+    const lines = csv.split("\r\n");
+    expect(lines[0]).toBe(CSV_HEADER);
+    expect(lines[0].startsWith("reference_code,name,student_id,")).toBe(true);
+    expect(lines[0]).not.toMatch(/_ref/);
+    const juan = lines.find((l) => l.includes("Juan Dela Cruz"))!;
+    expect(juan).toContain('"Juan Dela Cruz","2020001234"');
+    expect(juan).not.toContain("v1.");
+    expect(lines.some((l) => l.includes(`"'=CMD()"`))).toBe(true);
+  });
+
+  it("sorts rows alphabetically by surname (case-insensitive), then full name, then reference code", async () => {
+    const reg = (ref: string, name: string) => ({ ...REG, reference_code: ref, participant_name_encrypted: tdesEncrypt(name, FIELD.name) });
+    resolve = (c) =>
+      c.table === "registrations"
+        ? {
+            data: [
+              reg("SA-0001", "Maria Santos"),
+              reg("SA-0002", "Juan Dela Cruz"),
+              reg("SA-0003", "Ana de los Reyes"),
+              reg("SA-0004", "Pedro Abad Jr."),
+              reg("SA-0006", "Luis Bautista"),
+              reg("SA-0005", "Luis Bautista"),
+              reg("SA-0007", "Andres bautista"),
+              reg("SA-0008", "Cruz, Ramon"),
+            ],
+          }
+        : {};
+    const res = await post(VALID);
+    const lines = (await res.text()).replace(/^﻿/, "").split("\r\n").slice(1);
+    expect(lines.map((l) => l.slice(0, l.indexOf(",")))).toEqual(
+      ["SA-0004", "SA-0007", "SA-0005", "SA-0006", "SA-0008", "SA-0003", "SA-0002", "SA-0001"].map((r) => `"${r}"`),
+    );
   });
 
   it("returns 404 for an event that no longer exists, without logging an export", async () => {

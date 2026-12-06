@@ -5,13 +5,17 @@ import { createAdminClient } from "@/lib/supabase/server";
 import type { AttendanceRow, EventRow, PublicEvent, RegistrationRow } from "@/lib/types";
 export type { PublicEvent };
 
-type ParticipantAttendance = Pick<AttendanceRow, "time_in_at" | "time_out_at" | "status">;
 // Only what the participants list shows (and decrypts); skips email, token hashes and lookup digests.
 const PARTICIPANT_COLUMNS = "id, reference_code, section, registration_status, registered_at, participant_name_encrypted, student_id_encrypted";
 type ParticipantListRow = Pick<RegistrationRow, "id" | "reference_code" | "section" | "registration_status" | "registered_at" | "participant_name_encrypted" | "student_id_encrypted">;
+type ParticipantViewRow = ParticipantListRow & {
+  time_in_at: AttendanceRow["time_in_at"] | null;
+  time_out_at: AttendanceRow["time_out_at"] | null;
+  attendance_status: AttendanceRow["status"] | null;
+};
 import type { EventParsed } from "@/lib/schemas";
 import { normalizeParticipantFilters } from "@/lib/participant-filters";
-import { applyParticipantFilters, attendanceEmbed } from "@/lib/services/participant-query";
+import { applyParticipantFilters } from "@/lib/services/participant-query";
 
 /** Deduplicated per request (React cache): repeated calls in one render share one query. */
 export const listPublishedEvents = cache(async (): Promise<EventRow[]> => {
@@ -155,31 +159,36 @@ export async function listParticipants(opts: {
   eventId: string;
   q?: string;
   department?: string;
+  yearLevel?: string;
   section?: string;
   status?: string;
   page: number;
   pageSize: number;
-  sort: string;
-  dir: string;
 }) {
   const db = createAdminClient();
   const from = (opts.page - 1) * opts.pageSize;
   // Same filter rules as the CSV export (participant-query.ts), so both always show the same rows.
   const filters = normalizeParticipantFilters(opts);
+  // participant_list_view flattens attendance onto each registration so the order holds across every page
+  // (PostgREST can't order parents by an embedded column): Completed, Timed in, Not arrived, Cancelled;
+  // within each, the most recent time-out / time-in / registration first.
   const base = db
-    .from("registrations")
-    .select(`${PARTICIPANT_COLUMNS}, ${attendanceEmbed(filters)}(time_in_at, time_out_at, status)`, { count: "exact" })
+    .from("participant_list_view")
+    .select(`${PARTICIPANT_COLUMNS}, time_in_at, time_out_at, attendance_status`, { count: "exact" })
     .eq("event_id", opts.eventId);
-  const q = applyParticipantFilters(base, filters).order(opts.sort, { ascending: opts.dir === "asc" }).range(from, from + opts.pageSize - 1);
-  const { data, count, error } = await q;
+  const { data, count, error } = await applyParticipantFilters(base, filters, "attendance_status")
+    .order("status_rank", { ascending: true })
+    .order("time_out_at", { ascending: false, nullsFirst: false })
+    .order("time_in_at", { ascending: false, nullsFirst: false })
+    .order("registered_at", { ascending: false })
+    .range(from, from + opts.pageSize - 1)
+    .returns<ParticipantViewRow[]>();
   if (error) throw error;
-  // attendance_records.registration_id is unique, so PostgREST embeds it as a single object, not an array.
-  const rows = ((data ?? []) as unknown as (ParticipantListRow & { attendance_records: ParticipantAttendance | ParticipantAttendance[] | null })[]).map(
-    ({ attendance_records: att, ...reg }) => ({
-      ...(reg as ParticipantListRow),
-      attendance: (Array.isArray(att) ? att[0] : att) ?? null,
-    }),
-  );
+  const rows = (data ?? []).map(({ time_in_at, time_out_at, attendance_status, ...reg }) => ({
+    ...reg,
+    // Left join: no attendance record yet means no status.
+    attendance: attendance_status ? { time_in_at, time_out_at, status: attendance_status } : null,
+  }));
   return { rows, total: count ?? 0 };
 }
 

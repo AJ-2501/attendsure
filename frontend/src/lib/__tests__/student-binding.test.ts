@@ -95,6 +95,11 @@ describe("locked name and student ID after registration", () => {
     expect(update.payload).toEqual({ section: "BSN-2B", year_level: "2nd Year", department: "College of Nursing" });
   });
 
+  it("saves the section's college, never the legacy combined one, from a stale form", async () => {
+    await expect(updateStudentProfile("p1", { section: "PHARMA-2A", department: "College of Nursing and Pharmacy" })).resolves.toEqual({ ok: true });
+    expect(writes("profiles")[0].payload).toEqual({ section: "PHARMA-2A", year_level: "2nd Year", department: "College of Pharmacy" });
+  });
+
   it("rejects a tampered student ID change", async () => {
     const r = await updateStudentProfile("p1", { ...EDIT, studentId: "2020009999" });
     expect(r.ok).toBe(false);

@@ -1,62 +1,93 @@
 import type { Metadata } from "next";
-import EventPicker from "../EventPicker";
+import Link from "next/link";
 import { requirePagePermission } from "@/lib/auth/session";
 import { listAllEvents } from "@/lib/services/events";
-import { getEventStats, getSectionBreakdown } from "@/lib/services/attendance";
-import { BarChart2 } from "lucide-react";
+import { getFilteredEventReport } from "@/lib/services/attendance";
+import { ArrowRight, BarChart2 } from "lucide-react";
 import { can } from "@/lib/auth/permissions";
+import { describeFilters, hasActiveFilters, normalizeParticipantFilters, participantsQuery } from "@/lib/participant-filters";
 import ExportCsvButton from "../ExportCsvButton";
+import ReportFilters from "./ReportFilters";
 import ReportsCharts from "./ReportsCharts";
 
 export const metadata: Metadata = { title: "Reports" };
 
-export default async function ReportsPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
-  const loadReport = (id: string) =>
-    Promise.all([getEventStats(id), getSectionBreakdown(id, "section"), getSectionBreakdown(id, "year_level")]);
-  // Auth, the event list and (with ?event=) that event's report all load in one parallel batch.
-  const [staff, sp, { events }, early] = await Promise.all([
-    requirePagePermission("reports.view"),
-    searchParams,
-    listAllEvents(1, 50),
-    searchParams.then((sp) => (sp.event ? loadReport(sp.event) : null)),
-  ]);
-  const eventId = sp.event ?? events[0]?.id ?? "";
-  const activeEvent = events.find((e) => e.id === eventId);
+const isUuid = (v: string | undefined): v is string => !!v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 
-  const [stats, sectionBreakdown, yearBreakdown] = early ?? (eventId ? await loadReport(eventId) : [null, [], []]);
+export default async function ReportsPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
+  const sp = await searchParams;
+  // Unknown or mismatched college / year level / section values from the URL are dropped (same rules as Participants).
+  // Reports have no search or status filter: they show every attendance state.
+  const filters = normalizeParticipantFilters({ department: sp.department, yearLevel: sp.yearLevel, section: sp.section });
+  const { department, yearLevel, section } = filters;
+  const filtered = hasActiveFilters(filters);
+
+  const loadReport = (id: string) => getFilteredEventReport(id, { department, yearLevel, section });
+  // Auth, the event list and (with a valid ?event=) that event's report all load in one parallel batch.
+  const [staff, { events }, early] = await Promise.all([
+    requirePagePermission("reports.view"),
+    listAllEvents(1, 50),
+    isUuid(sp.event) ? loadReport(sp.event) : null,
+  ]);
+  const eventId = (isUuid(sp.event) ? sp.event : undefined) ?? events[0]?.id ?? "";
+  const activeEvent = events.find((e) => e.id === eventId);
+  const report = early ?? (eventId ? await loadReport(eventId) : null);
+  const stats = report?.stats;
+  const chips = describeFilters(filters);
 
   return (
     <div className="space-y-5 sm:space-y-8 animate-fade-up">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <h1 className="text-xl sm:text-2xl font-bold text-ink">Attendance Reports</h1>
-          {activeEvent && <p className="text-slate-500 text-sm">{activeEvent.name}</p>}
+          {activeEvent && (
+            <p className="text-slate-500 text-sm break-words">
+              {activeEvent.name}
+              {filtered && <span className="text-[#4b6362]"> · {chips.join(" · ")}</span>}
+            </p>
+          )}
         </div>
-        {eventId && can(staff.role, "records.decrypt") && <ExportCsvButton eventId={eventId} eventName={activeEvent?.name} />}
+        {/* Exports exactly this slice (all attendance states, including cancelled registrations). */}
+        {eventId && report && can(staff.role, "records.decrypt") && (
+          <ExportCsvButton eventId={eventId} eventName={activeEvent?.name} filters={filters} matchCount={report.matching} />
+        )}
       </div>
 
-      {/* Event selector */}
-      <EventPicker events={events} value={eventId} />
+      <ReportFilters events={events} activeEventId={eventId} department={department} yearLevel={yearLevel} section={section} />
 
       {stats && (
         <>
-          {/* Stats grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4" aria-live="polite">
             {[
               { label: "Registered", value: stats.registered },
               { label: "Timed In", value: stats.timed_in },
               { label: "Timed Out", value: stats.timed_out },
-              { label: "Attendance Rate", value: `${stats.registered > 0 ? Math.round(stats.timed_in / stats.registered * 100) : 0}%` },
+              { label: "Attendance Rate", value: `${stats.registered > 0 ? Math.round((stats.timed_in / stats.registered) * 100) : 0}%` },
             ].map((s) => (
               <div key={s.label} className="stat-card">
-                <span className="stat-value text-slate-900">{s.value}</span>
+                <span className="stat-value text-slate-900">{s.value.toLocaleString()}</span>
                 <span className="stat-label">{s.label}</span>
               </div>
             ))}
           </div>
 
-          {/* Charts */}
-          <ReportsCharts sectionData={sectionBreakdown} yearData={yearBreakdown} />
+          {can(staff.role, "participants.view") && (
+            <Link
+              href={`/admin/participants?${participantsQuery(eventId, filters)}`}
+              prefetch={true}
+              className="inline-flex items-center gap-1.5 min-h-11 text-sm font-semibold text-brand-700 hover:underline underline-offset-4"
+            >
+              View matching participants <ArrowRight className="w-4 h-4" aria-hidden="true" />
+            </Link>
+          )}
+
+          {stats.registered > 0 ? (
+            <ReportsCharts departmentData={report.departmentData} sectionData={report.sectionData} yearData={report.yearData} />
+          ) : (
+            <div className="card p-10 text-center text-slate-500">
+              <p>{filtered ? "No registrations match these filters. Try clearing some of them." : "No registrations for this event yet."}</p>
+            </div>
+          )}
         </>
       )}
 

@@ -65,6 +65,7 @@ export function SignOutButton() {
 }
 
 import SaveQrButton from "@/components/SaveQrButton";
+import LockedValue from "@/components/LockedValue";
 import { getQrDataUrl } from "@/lib/qr-cache";
 
 export function OpenPassButton() {
@@ -398,11 +399,11 @@ type ProfileValues = { fullName: string; studentId: string; section: string; yea
 function LockedField({ id, label, value, hint, mono }: { id: string; label: string; value: string; hint: string; mono?: boolean }) {
   return (
     <div className="min-w-0">
-      <label htmlFor={id} className="label inline-flex items-center gap-1.5">
+      {/* Not a <label>: there's no control to focus. Locked values are never submitted. */}
+      <p className="label inline-flex items-center gap-1.5">
         {label} <Lock className="w-3.5 h-3.5 text-[#4b6362]" aria-hidden="true" />
-      </label>
-      {/* No name attribute: locked values are never submitted. */}
-      <input id={id} value={value} readOnly aria-readonly="true" aria-describedby={`${id}-msg`} className={`input bg-[#eef4f3] text-[#23403f] cursor-default${mono ? " font-mono" : ""}`} />
+      </p>
+      <LockedValue value={value} mono={mono} describedBy={`${id}-msg`} />
       <p id={`${id}-msg`} className="mt-1 text-xs text-[#4b6362]">{hint}</p>
     </div>
   );

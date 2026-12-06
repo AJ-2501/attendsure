@@ -4,10 +4,11 @@ import { useForm, useWatch, type Resolver } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { buildRegistrationSchema, currentDepartmentAndSection } from "@/lib/schemas";
 import DepartmentSectionFields, { sectionFitsDepartment } from "@/components/DepartmentSectionFields";
-import { AlertTriangle, CheckCircle, ChevronDown, ChevronLeft, Loader2, ShieldCheck, UserRound } from "lucide-react";
+import { AlertTriangle, CheckCircle, ChevronDown, ChevronLeft, Loader2, Lock, ShieldCheck, UserRound } from "lucide-react";
 import Link from "next/link";
 import { formatInZone } from "@/lib/time";
 import { StudentLoginButton } from "@/components/GoogleSignInButton";
+import LockedValue from "@/components/LockedValue";
 import { useRouter, useSearchParams } from "next/navigation";
 
 interface EventSummary {
@@ -272,8 +273,21 @@ function RegisterForm() {
             </div>
 
             <div>
-              <label className="label" htmlFor="studentId">Student ID *</label>
-              <input id="studentId" {...register("studentId")} {...aria("studentId", true)} placeholder="2020001234" className="input font-mono" autoComplete="off" inputMode="numeric" maxLength={32} spellCheck={false} readOnly={Boolean(me?.prefill)} />
+              {me?.prefill ? (
+                <>
+                  {/* Linked to the account: shown, not editable (no label target, nothing to focus). */}
+                  <p className="label inline-flex items-center gap-1.5">
+                    Student ID <Lock className="w-3.5 h-3.5 text-[#4b6362]" aria-hidden="true" />
+                  </p>
+                  <LockedValue value={me.prefill.studentId} mono describedBy="studentId-msg" />
+                  <input type="hidden" {...register("studentId")} />
+                </>
+              ) : (
+                <>
+                  <label className="label" htmlFor="studentId">Student ID *</label>
+                  <input id="studentId" {...register("studentId")} {...aria("studentId", true)} placeholder="2020001234" className="input font-mono" autoComplete="off" inputMode="numeric" maxLength={32} spellCheck={false} />
+                </>
+              )}
               {err("studentId") ? (
                 <FieldError id="studentId-msg" message={err("studentId")} />
               ) : (
