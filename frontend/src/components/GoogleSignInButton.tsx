@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
+import { preconnect, prefetchDNS } from "react-dom";
 import { Loader2 } from "lucide-react";
 import { clsx } from "clsx";
 import { createClient } from "@/lib/supabase/client";
@@ -85,6 +86,77 @@ export default function GoogleSignInButton({ next, className }: { next?: string 
       </button>
       {error && (
         <p role="alert" className="text-sm text-danger-600 text-center">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Hero/secondary "Student Log In" call to action: skips the /student/login page and opens Google directly.
+ * /student/login stays as the fallback for callback errors and route guards.
+ */
+export function StudentLoginButton({
+  next,
+  className = "btn-primary btn-lg",
+  label = "Student Log In",
+  ariaLabel = "Student log in with your UA Google account",
+}: {
+  next?: string | null;
+  className?: string;
+  label?: string;
+  ariaLabel?: string;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useResetOnPageShow(useCallback(() => setBusy(false), []));
+  // Supabase redirects straight on to accounts.google.com: warm that connection (React dedupes these hints).
+  preconnect("https://accounts.google.com");
+  prefetchDNS("https://accounts.google.com");
+
+  async function onClick() {
+    setError(null);
+    setBusy(true);
+    try {
+      await startGoogleSignIn({ next });
+    } catch {
+      setBusy(false);
+      setError("Can't reach Google right now. Check your connection and try again.");
+    }
+  }
+
+  // `contents` keeps the button a direct grid/flex item of its parent, so it lays out exactly like the link it replaces.
+  return (
+    <div className="contents">
+      <button
+        type="button"
+        onClick={onClick}
+        disabled={busy}
+        aria-busy={busy}
+        aria-label={busy ? undefined : ariaLabel}
+        className={clsx(className, "disabled:opacity-80 disabled:cursor-wait")}
+      >
+        {busy ? (
+          <>
+            {/* Same 24px box as the badge, so the label doesn't shift while busy. */}
+            <span className="inline-flex items-center justify-center w-6 h-6 shrink-0" aria-hidden="true">
+              <Loader2 className="w-5 h-5 animate-spin" />
+            </span>{" "}
+            Opening Google…
+          </>
+        ) : (
+          <>
+            {/* White badge keeps the multi-color "G" crisp and high-contrast on colored buttons. */}
+            <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-white shrink-0" aria-hidden="true">
+              <GoogleLogo className="w-4 h-4" />
+            </span>{" "}
+            {label}
+          </>
+        )}
+      </button>
+      {error && (
+        <p role="alert" className="col-span-full basis-full text-sm font-medium text-danger-600">
           {error}
         </p>
       )}

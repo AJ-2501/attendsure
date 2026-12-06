@@ -224,9 +224,9 @@ export default async function StudentDashboardPage({
     <div className="min-h-dvh flex flex-col">
       <AutoRefresh fast={showingQr} />
       <header className="bg-ink text-white pt-[env(safe-area-inset-top)]">
-        <div className="max-w-3xl mx-auto px-4 h-16 flex items-center justify-between">
-          <Link href="/" prefetch={true} aria-label="AttendSure home"><Logo size="sm" tone="dark" /></Link>
-          <div className="flex items-center">
+        <div className="max-w-3xl mx-auto px-4 h-16 flex items-center justify-between gap-3">
+          <Logo size="sm" tone="dark" />
+          <div className="flex items-center gap-1.5 shrink-0">
             <RefreshButton />
             <SignOutButton />
           </div>

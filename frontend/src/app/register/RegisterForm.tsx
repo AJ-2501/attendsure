@@ -7,6 +7,7 @@ import DepartmentSectionFields, { sectionFitsDepartment } from "@/components/Dep
 import { AlertTriangle, CheckCircle, ChevronDown, ChevronLeft, Loader2, ShieldCheck, UserRound } from "lucide-react";
 import Link from "next/link";
 import { formatInZone } from "@/lib/time";
+import { StudentLoginButton } from "@/components/GoogleSignInButton";
 import { useRouter, useSearchParams } from "next/navigation";
 
 interface EventSummary {
@@ -197,7 +198,7 @@ function RegisterForm() {
           <div className="bg-brand-50 rounded-xl p-4 mb-6 font-mono text-lg font-semibold text-brand-700 tracking-widest">{result.referenceCode}</div>
           <div className="flex flex-col gap-3">
             <a href={result.participantPath} className="btn-primary btn-lg w-full">Open my QR pass</a>
-            <Link href="/student/login" prefetch={true} className="btn-secondary btn-lg w-full">Sign in to my dashboard</Link>
+            <StudentLoginButton next="/me" label="Sign in to my dashboard" ariaLabel="Sign in to my dashboard with your UA Google account" className="btn-secondary btn-lg w-full" />
           </div>
         </div>
       </div>

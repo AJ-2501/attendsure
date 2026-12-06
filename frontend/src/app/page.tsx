@@ -1,14 +1,19 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
+import { preconnect, prefetchDNS } from "react-dom";
 import { getLandingEvents, toPublicEvent } from "@/lib/services/events";
 import { effectiveStatus, registrationPhase } from "@/lib/time";
 import Link from "next/link";
 import Image from "next/image";
-import { QrCode, ScanLine, ShieldCheck, UserRound } from "lucide-react";
+import { ArrowRight, QrCode, ScanLine, ShieldCheck, UserRound } from "lucide-react";
 import { Logo } from "@/components/Brand";
 import SealScene from "@/components/SealScene";
 import EventBrowser, { type EventItem } from "@/components/EventBrowser";
 import JumpToEvents from "@/components/JumpToEvents";
+import { StudentLoginButton } from "@/components/GoogleSignInButton";
+import SignedOutNotice from "@/components/SignedOutNotice";
+import { getSessionProfile } from "@/lib/auth/session";
+import { isStaffRole } from "@/lib/auth/permissions";
 import SiteFooter from "@/components/SiteFooter";
 
 // Event status depends on the current time and new events must appear immediately.
@@ -19,16 +24,24 @@ export const metadata: Metadata = {
   description: "Register for College of Nursing and Pharmacy events and get your personal QR attendance pass with AttendSure.",
 };
 
-export default async function HomePage() {
+export default async function HomePage({ searchParams }: { searchParams: Promise<{ signedOut?: string }> }) {
   const now = new Date();
   // Keep past events from the last 60 days only, so the "Past" tab stays relevant.
   const cutoff = now.getTime() - 60 * 86_400_000;
   // Cached for a few seconds and purged when events change; event status below is still computed per request.
-  const { events, registered } = await getLandingEvents();
+  // Independent: fetch in parallel. Anonymous visitors cost no extra round-trip (no sb-* cookie, no lookup).
+  const [{ events, registered }, session, { signedOut }] = await Promise.all([getLandingEvents(), getSessionProfile(), searchParams]);
+  const signedInStudent = session !== null && !isStaffRole(session.role);
   const items: EventItem[] = events
     .filter((e) => Date.parse(e.ends_at) >= cutoff)
     .map((e) => ({ event: toPublicEvent(e), status: effectiveStatus(e, now), regPhase: registrationPhase(e, now), registered: registered[e.id] ?? 0 }));
   const openCount = items.filter((i) => i.regPhase === "open" && i.status !== "completed").length;
+
+  // "Student Log In" goes Supabase -> accounts.google.com: open that connection early (signed-out visitors only).
+  if (!signedInStudent) {
+    preconnect("https://accounts.google.com");
+    prefetchDNS("https://accounts.google.com");
+  }
 
   return (
     <div className="min-h-dvh flex flex-col">
@@ -37,6 +50,8 @@ export default async function HomePage() {
           <Logo size="sm" />
         </div>
       </header>
+
+      {signedOut === "1" && !signedInStudent && <SignedOutNotice />}
 
       <section className="hero-aurora hero-photo relative text-white overflow-hidden">
         {/* Campus photo: high-res, centered focal point on mobile, wide architectural view on desktop */}
@@ -66,14 +81,13 @@ export default async function HomePage() {
               Pick an event, get your personal QR pass, and show it at the door.
             </p>
             <div className="grid grid-cols-1 min-[400px]:grid-cols-2 sm:flex sm:flex-wrap gap-3 mt-1">
-              <Link
-                href="/student/login"
-                prefetch={true}
-                aria-label="Student log in with your UA Google account"
-                className="btn-primary btn-lg shadow-[0_10px_30px_-10px_rgb(45_212_191/0.7)]"
-              >
-                <UserRound className="w-5 h-5" aria-hidden="true" /> Student Log In
-              </Link>
+              {signedInStudent ? (
+                <Link href="/me" prefetch={true} className="btn-primary btn-lg min-[400px]:max-sm:col-span-2 shadow-[0_10px_30px_-10px_rgb(45_212_191/0.7)]">
+                  <UserRound className="w-5 h-5" aria-hidden="true" /> Go to My Attendance <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                </Link>
+              ) : (
+                <StudentLoginButton className="btn-primary btn-lg shadow-[0_10px_30px_-10px_rgb(45_212_191/0.7)]" />
+              )}
               <Link
                 href="/login"
                 prefetch={true}

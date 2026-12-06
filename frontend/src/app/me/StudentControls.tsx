@@ -5,7 +5,7 @@ import { useFormStatus } from "react-dom";
 import { AlertTriangle, ChevronDown, Clock, Loader2, Lock, LogOut, Plus, QrCode, RefreshCw, Save, Sun } from "lucide-react";
 import { currentDepartmentAndSection } from "@/lib/schemas";
 import DepartmentSectionFields, { sectionFitsDepartment } from "@/components/DepartmentSectionFields";
-import { createClient } from "@/lib/supabase/client";
+import { signOutEverywhere } from "@/lib/auth/sign-out";
 import { claimAction, requestAttendancePass, saveProfileAction, type ClaimState, type ProfileState } from "./actions";
 
 /**
@@ -44,19 +44,22 @@ export function SignOutButton() {
     <button
       type="button"
       disabled={busy}
-      onClick={async () => {
+      aria-busy={busy}
+      onClick={() => {
         setBusy(true);
-        try {
-          await createClient().auth.signOut();
-        } finally {
-          // Hard navigation so no signed-in router cache survives into the next session.
-          window.location.replace("/");
-        }
+        void signOutEverywhere("/?signedOut=1");
       }}
-      className="w-11 h-11 rounded-xl flex items-center justify-center text-white hover:bg-white/10"
-      aria-label="Sign out"
+      className="h-11 min-w-11 px-3 rounded-xl inline-flex items-center justify-center gap-2 text-sm font-semibold text-white whitespace-nowrap hover:bg-white/10 disabled:cursor-wait disabled:opacity-80"
     >
-      {busy ? <Loader2 className="w-5 h-5 animate-spin" /> : <LogOut className="w-5 h-5" />}
+      {busy ? (
+        <>
+          <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" /> <span className="max-[359px]:sr-only">Signing out…</span>
+        </>
+      ) : (
+        <>
+          <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" /> <span className="max-[359px]:sr-only">Sign out</span>
+        </>
+      )}
     </button>
   );
 }

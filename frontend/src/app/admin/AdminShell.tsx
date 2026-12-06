@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { createClient } from "@/lib/supabase/client";
+import { signOutEverywhere } from "@/lib/auth/sign-out";
 import { LayoutDashboard, ScanLine, Users, Calendar, BarChart2, ClipboardList, LogOut, Menu, X, Home } from "lucide-react";
 import { clsx } from "clsx";
 import { Logo } from "@/components/Brand";
@@ -37,16 +37,12 @@ export default function AdminShell({ displayName, email, role, children }: Props
     return () => window.removeEventListener("keydown", onKey);
   }, [drawerOpen]);
 
-  async function signOut() {
+  function signOut() {
     setSigningOut(true);
-    try {
-      await createClient().auth.signOut();
-    } finally {
-      // Hard navigation: router.refresh() only clears the current route, so prefetched /admin
-      // payloads (and a cached redirect from /admin to /login) would otherwise survive sign-out
-      // and bounce the next sign-in back to the login page.
-      window.location.replace("/");
-    }
+    // Hard navigation inside: router.refresh() only clears the current route, so prefetched /admin
+    // payloads (and a cached redirect from /admin to /login) would otherwise survive sign-out
+    // and bounce the next sign-in back to the login page.
+    void signOutEverywhere("/");
   }
 
   const isActive = (href: string, exact?: boolean) => (exact ? pathname === href : pathname.startsWith(href));
@@ -56,8 +52,8 @@ export default function AdminShell({ displayName, email, role, children }: Props
     <div className="border-t border-[#dce7e5] p-4">
       <p className="text-sm font-semibold text-ink truncate">{displayName ?? email}</p>
       <p className="text-xs text-[#4b6362] capitalize">{role.replace("_", " ")}</p>
-      <button onClick={signOut} disabled={signingOut} className="btn-ghost w-full justify-start gap-2 mt-2 text-[#4b6362]">
-        <LogOut className="w-4 h-4" /> {signingOut ? "Signing out…" : "Sign out"}
+      <button type="button" onClick={signOut} disabled={signingOut} aria-busy={signingOut} className="btn-ghost w-full justify-start gap-2 mt-2 text-[#4b6362]">
+        <LogOut className="w-4 h-4" aria-hidden="true" /> {signingOut ? "Signing out…" : "Sign out"}
       </button>
     </div>
   );
