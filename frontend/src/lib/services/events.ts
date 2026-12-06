@@ -195,7 +195,7 @@ export async function listParticipants(opts: {
 }) {
   const db = createAdminClient();
   const from = (opts.page - 1) * opts.pageSize;
-  // Same filter rules as the CSV export (participant-query.ts), so both always show the same rows.
+  // Same filter rules as the PDF export (participant-query.ts), so both always show the same rows.
   const filters = normalizeParticipantFilters(opts);
   // participant_list_view flattens attendance onto each registration so the order holds across every page
   // (PostgREST can't order parents by an embedded column): Completed, Timed in, Not arrived, Cancelled;

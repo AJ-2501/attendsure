@@ -114,7 +114,7 @@ export const getParticipantByAccessToken = cache(async (token: string): Promise<
 
 /**
  * What the person at the door needs to confirm who is in front of them: the name and a masked student ID.
- * Never the full student ID (that stays in the audited CSV export). Callers MUST have passed requirePermission.
+ * Never the full student ID (that stays in the audited PDF export). Callers MUST have passed requirePermission.
  */
 export function scannerIdentity(reg: Pick<RegistrationRow, "participant_name_encrypted" | "student_id_encrypted">): { fullName: string; maskedStudentId: string } | null {
   try {

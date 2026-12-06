@@ -4,14 +4,13 @@ import { createAdminClient } from "@/lib/supabase/server";
 import { hashScannedToken } from "@/lib/crypto/tokens";
 import { FIELD, tdesDecrypt, type FieldKey } from "@/lib/crypto/tdes";
 import { getEventById } from "@/lib/services/events";
-import { formatCsvDateTime } from "@/lib/time";
-import { NO_PARTICIPANT_FILTERS, type ParticipantFilterValues } from "@/lib/participant-filters";
+import { formatExportDateTime, formatInZone, formatTimeRange } from "@/lib/time";
+import { describeFilters, NO_PARTICIPANT_FILTERS, type ParticipantFilterValues } from "@/lib/participant-filters";
 import { DEPARTMENTS, SECTION_GROUPS_BY_DEPARTMENT, YEAR_LEVELS } from "@/lib/schemas";
 import { applyParticipantFilters, attendanceEmbed } from "@/lib/services/participant-query";
 import type { AttendanceRow, EventStats, RegistrationRow } from "@/lib/types";
-
-/** CSV rows end in CRLF (RFC 4180), which spreadsheet apps expect. */
-const CRLF = "\r\n";
+import { jsPDF } from "jspdf";
+import { autoTable } from "jspdf-autotable";
 
 type ExportAttendance = Pick<AttendanceRow, "time_in_at" | "time_out_at" | "status">;
 type ExportRow = Pick<
@@ -174,7 +173,7 @@ function breakdown(rows: ReportRow[], key: keyof typeof KNOWN_ORDER): BreakdownR
  * Reports for one event, narrowed by college / year level / section: totals plus the per-college,
  * per-section and per-year breakdowns, all from the same rows so the numbers always agree. Reads only
  * non-PII columns of participant_list_view (nothing is decrypted). Cancelled registrations don't count;
- * `matching` also includes them, so it equals the number of rows a CSV export of these filters holds.
+ * `matching` also includes them, so it equals the number of rows a PDF export of these filters holds.
  */
 export async function getFilteredEventReport(eventId: string, filters: Partial<ReportFilterValues> = {}) {
   const db = createAdminClient();
@@ -218,26 +217,27 @@ export async function getFilteredEventReport(eventId: string, filters: Partial<R
   };
 }
 
+export type AuditLogRow = {
+  id: string;
+  action: string;
+  reason: string | null;
+  metadata: Record<string, unknown> | null;
+  created_at: string;
+  /** The signed-in staff account (actor_user_id), for the "By" column when no verified exporter was recorded. */
+  actor: { display_name: string | null } | null;
+};
+
 export async function getAuditLog(eventId: string, page = 1, pageSize = 25) {
   const db = createAdminClient();
   const from = (page - 1) * pageSize;
   const { data, count } = await db
     .from("attendance_audit_logs")
-    .select("*", { count: "exact" })
+    .select("id, action, reason, metadata, created_at, actor:profiles(display_name)", { count: "exact" })
     .eq("event_id", eventId)
     .order("created_at", { ascending: false })
-    .range(from, from + pageSize - 1);
+    .range(from, from + pageSize - 1)
+    .returns<AuditLogRow[]>();
   return { rows: data ?? [], total: count ?? 0 };
-}
-
-/**
- * One CSV cell, quoted. Values starting with = + - @ tab or CR get a leading ' so spreadsheet apps show
- * them as text instead of running them as formulas (CSV injection), e.g. a name like "=HYPERLINK(...)".
- */
-export function csvCell(value: unknown): string {
-  let s = value === null || value === undefined ? "" : String(value);
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
-  return `"${s.replace(/"/g, '""')}"`;
 }
 
 const NAME_SUFFIX = /^(jr|sr|ii|iii|iv|v)\.?$/i;
@@ -283,17 +283,39 @@ function decryptCell(envelope: string, field: (typeof FIELD)[FieldKey]): string 
   }
 }
 
-export const CSV_HEADER =
-  "reference_code,name,student_id,section,year_level,department,registration_status,time_in_at,time_out_at,attendance_status,registered_at";
+/**
+ * How many registrations an export of these filters holds, without reading or decrypting any of them: the
+ * Participants list's own count (participant_list_view), so it can be written to the audit log up front.
+ */
+export async function countExportRows(eventId: string, filters: ParticipantFilterValues = NO_PARTICIPANT_FILTERS): Promise<number> {
+  const query = createAdminClient().from("participant_list_view").select("id", { count: "exact", head: true }).eq("event_id", eventId);
+  const { count, error } = await applyParticipantFilters(query, filters, "attendance_status");
+  if (error) throw error;
+  return count ?? 0;
+}
+
+export type ExportAuditMeta ={ verifiedEmail: string; verifiedName: string; reason: string };
+
+const STATUS_TEXT: Record<string, string> = { absent: "Absent", checked_in: "Timed in", completed: "Completed" };
+export const PDF_COLUMNS = ["#", "Reference", "Name", "Student ID", "Section", "Time In", "Time Out", "Status"] as const;
+
+// Brand ink and the admin UI's table tints, as RGB for jsPDF.
+const INK: [number, number, number] = [11, 46, 47];
+const MUTED: [number, number, number] = [75, 99, 98];
+const STRIPE: [number, number, number] = [243, 247, 246];
+const RULE: [number, number, number] = [220, 231, 229];
 
 /**
- * Attendance export with names and student IDs DECRYPTED. Call it only after the request is authorized
- * (`records.decrypt`) and the export is recorded in the audit log (see /api/reports/export).
+ * Attendance export with names and student IDs DECRYPTED, as a landscape A4 PDF: a summary block (event,
+ * venue, date and time, applied filters, totals) over a table whose header repeats on every page, and a
+ * "Confidential · Exported by …" footer naming the verified exporter on every page. Call it only after the
+ * request is authorized (`records.decrypt`), verified and recorded in the audit log (see /api/reports/export).
  */
-export async function exportAttendanceCsv(
+export async function exportAttendancePdf(
   eventId: string,
   filters: ParticipantFilterValues = NO_PARTICIPANT_FILTERS,
-): Promise<{ csv: string; rowCount: number }> {
+  auditMeta: ExportAuditMeta,
+): Promise<{ pdf: Uint8Array; rowCount: number }> {
   const db = createAdminClient();
   // Same filter rules as the Participants list (participant-query.ts): the file holds exactly the rows on screen.
   // PostgREST returns at most REPORT_PAGE rows per request, so read page by page (a stable order keeps pages
@@ -321,7 +343,7 @@ export async function exportAttendanceCsv(
   }
   const [list, event] = await Promise.all([allRows(), getEventById(eventId)]);
   const tz = event?.timezone ?? "Asia/Manila";
-  const fmt = (iso: string | null | undefined) => formatCsvDateTime(iso, tz);
+  const fmt = (iso: string | null | undefined) => formatExportDateTime(iso, tz);
   // Alphabetical by surname, so the file reads like a class list (names only exist decrypted, so sort here).
   const named = list
     .map((r) => {
@@ -329,14 +351,96 @@ export async function exportAttendanceCsv(
       return { r, name, key: surnameSortKey(name) };
     })
     .sort((a, b) => byName.compare(a.key, b.key) || byName.compare(a.name, b.name) || a.r.reference_code.localeCompare(b.r.reference_code));
-  const rows = named.map(({ r, name }) => {
+
+  let timedIn = 0;
+  let timedOut = 0;
+  const body = named.map(({ r, name }, i) => {
     const att = Array.isArray(r.attendance_records) ? r.attendance_records[0] : r.attendance_records;
-    return [
-      r.reference_code, name, decryptCell(r.student_id_encrypted, FIELD.studentId),
-      r.section, r.year_level ?? "", r.department ?? "",
-      r.registration_status, fmt(att?.time_in_at), fmt(att?.time_out_at), att?.status ?? "", fmt(r.registered_at),
-    ].map(csvCell).join(",");
+    if (att?.time_in_at) timedIn++;
+    if (att?.time_out_at) timedOut++;
+    const status = r.registration_status === "cancelled" ? "Cancelled" : (STATUS_TEXT[att?.status ?? "absent"] ?? att?.status ?? "Absent");
+    return [String(i + 1), r.reference_code, name, decryptCell(r.student_id_encrypted, FIELD.studentId), r.section ?? "", fmt(att?.time_in_at), fmt(att?.time_out_at), status];
   });
-  // The BOM makes Excel open the file as UTF-8 (names with ñ, é, …).
-  return { csv: "\uFEFF" + [CSV_HEADER, ...rows].join(CRLF), rowCount: list.length };
+
+  const doc = new jsPDF({ orientation: "landscape", unit: "pt", format: "a4", compress: true });
+  const pageW = doc.internal.pageSize.getWidth();
+  const pageH = doc.internal.pageSize.getHeight();
+  const margin = 36;
+  const exportedAt = formatInZone(new Date().toISOString(), tz, { dateStyle: "medium", timeStyle: "short" });
+  doc.setProperties({ title: `Attendance: ${event?.name ?? "Event"}`, subject: "Confidential attendance export", creator: "AttendSure" });
+
+  // Summary block: event, venue, when, filters.
+  let y = margin + 6;
+  doc.setFont("helvetica", "bold").setFontSize(16).setTextColor(...INK);
+  const title = doc.splitTextToSize(event?.name ?? "Event", pageW - margin * 2) as string[];
+  doc.text(title, margin, y + 10);
+  y += 10 + title.length * 18;
+  const when = event ? `${formatInZone(event.starts_at, tz, { dateStyle: "full" })} · ${formatTimeRange(event.starts_at, event.ends_at, tz)}` : "";
+  const chips = describeFilters(filters);
+  const details: [string, string][] = [
+    ["Venue", event?.venue || "—"],
+    ["Date & time", when || "—"],
+    ["Filters", chips.length ? chips.join(" · ") : "All participants"],
+  ];
+  doc.setFontSize(9.5);
+  for (const [label, value] of details) {
+    doc.setFont("helvetica", "bold").setTextColor(...MUTED).text(label, margin, y);
+    const lines = doc.splitTextToSize(value, pageW - margin * 2 - 80) as string[];
+    doc.setFont("helvetica", "normal").setTextColor(...INK).text(lines, margin + 80, y);
+    y += lines.length * 13;
+  }
+  // Totals as a row of tiles.
+  y += 6;
+  const totals: [string, number][] = [
+    ["Registered", body.length],
+    ["Timed In", timedIn],
+    ["Timed Out", timedOut],
+    ["Absent", body.length - timedIn],
+  ];
+  const gap = 10;
+  const tileW = (pageW - margin * 2 - gap * (totals.length - 1)) / totals.length;
+  totals.forEach(([label, n], i) => {
+    const x = margin + i * (tileW + gap);
+    doc.setFillColor(...STRIPE).setDrawColor(...RULE).roundedRect(x, y, tileW, 40, 6, 6, "FD");
+    doc.setFont("helvetica", "normal").setFontSize(8.5).setTextColor(...MUTED).text(label.toUpperCase(), x + 12, y + 15);
+    doc.setFont("helvetica", "bold").setFontSize(15).setTextColor(...INK).text(n.toLocaleString("en-US"), x + 12, y + 33);
+  });
+  y += 40 + 14;
+
+  autoTable(doc, {
+    startY: y,
+    head: [[...PDF_COLUMNS]],
+    body,
+    showHead: "everyPage",
+    margin: { top: margin, left: margin, right: margin, bottom: margin + 14 },
+    theme: "grid",
+    styles: { font: "helvetica", fontSize: 8.5, cellPadding: 4, textColor: INK, lineColor: RULE, lineWidth: 0.5, overflow: "linebreak", valign: "middle" },
+    headStyles: { fillColor: INK, textColor: [255, 255, 255], fontStyle: "bold" },
+    alternateRowStyles: { fillColor: STRIPE },
+    columnStyles: {
+      0: { cellWidth: 28, halign: "right" },
+      1: { cellWidth: 92, font: "courier" },
+      3: { cellWidth: 74, font: "courier" },
+      4: { cellWidth: 60 },
+      5: { cellWidth: 98 },
+      6: { cellWidth: 98 },
+      7: { cellWidth: 66 },
+    },
+  });
+  if (body.length === 0) {
+    const finalY = (doc as jsPDF & { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y + 20;
+    doc.setFont("helvetica", "italic").setFontSize(9.5).setTextColor(...MUTED).text("No registrations match these filters.", margin, finalY + 18);
+  }
+
+  // Footer on every page, once the page count is known.
+  const pages = doc.getNumberOfPages();
+  for (let p = 1; p <= pages; p++) {
+    doc.setPage(p);
+    doc.setDrawColor(...RULE).setLineWidth(0.5).line(margin, pageH - margin + 2, pageW - margin, pageH - margin + 2);
+    doc.setFont("helvetica", "normal").setFontSize(8).setTextColor(...MUTED);
+    const footer = `Confidential · Exported by ${auditMeta.verifiedName} (${auditMeta.verifiedEmail}) · ${exportedAt} · Page ${p} of ${pages}`;
+    doc.text((doc.splitTextToSize(footer, pageW - margin * 2) as string[])[0], margin, pageH - margin + 14);
+  }
+
+  return { pdf: new Uint8Array(doc.output("arraybuffer")), rowCount: list.length };
 }

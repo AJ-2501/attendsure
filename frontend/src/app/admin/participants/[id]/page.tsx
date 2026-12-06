@@ -41,7 +41,7 @@ export default async function ParticipantDetailPage({ params }: Props) {
   const { events: event, ...reg } = row;
   const tz = event?.timezone ?? "UTC";
 
-  // Identity stays encrypted here; only the audited CSV export reveals it.
+  // Identity stays encrypted here; only the audited PDF export reveals it.
   const encrypted = (value: string, label: string) => (
     <span className="inline-flex items-center gap-1.5 min-w-0 text-slate-600" title={`${label} is encrypted (3DES)`}>
       <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -88,8 +88,8 @@ export default async function ParticipantDetailPage({ params }: Props) {
           <span>
             Name and student ID are stored encrypted.{" "}
             {canDecrypt
-              ? "They are revealed only in the audited CSV export on the Attendance page."
-              : "Only admins with decrypt access can reveal them, in the audited CSV export."}
+              ? "They are revealed only in the audited PDF export on the Attendance page."
+              : "Only admins with decrypt access can reveal them, in the audited PDF export."}
           </span>
         </p>
       </div>

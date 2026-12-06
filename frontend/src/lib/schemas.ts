@@ -269,18 +269,18 @@ export const correctionSchema = z
     message: "Time out cannot be earlier than time in",
   });
 
-/** Who is at the keyboard (admin accounts may be shared): recorded with every decrypting export. */
-export const decryptedByField = z
-  .string()
-  .trim()
-  .min(2, "Enter your full name")
-  .max(80, "Name is too long (max 80 characters)")
-  .regex(/^[\p{L}\p{M}][\p{L}\p{M} .'-]*$/u, "Use letters, spaces, periods, apostrophes or hyphens only")
-  .transform((s) => s.replace(/\s+/g, " "));
+/**
+ * The one-time code emailed after Google verification for a PDF export: 8 letters/digits, typed with or
+ * without the dash or spaces it is shown with ("ABCD-EFGH"), any case.
+ */
+export const accessCodeField = z
+  .string({ error: "Enter the 8-character code from your email" })
+  .transform((s) => s.normalize("NFKC").replace(/[\s-]+/g, "").toUpperCase())
+  .pipe(z.string().regex(/^[A-Z0-9]{8}$/, "Enter the 8-character code from your email"));
 
 export const auditReasonField = z.string().trim().min(5, "Provide a reason (min 5 characters)").max(500, "Reason is too long (max 500 characters)");
 
-// exportCsvSchema lives in participant-filters.ts: it normalizes the Participants filters, which build on this file.
+// exportPdfSchema lives in participant-filters.ts: it normalizes the Participants filters, which build on this file.
 
 export const reissueSchema = z.object({
   registrationId: z.string().uuid(),

@@ -17,7 +17,7 @@ export const RATE_LIMITS = {
   scan: { windowSeconds: 60, max: 120 }, // per staff member
   lookup: { windowSeconds: 60, max: 30 }, // per staff member
   manual: { windowSeconds: 60, max: 30 }, // manual entries, corrections and pass reissues, per staff member
-  export: { windowSeconds: 600, max: 10 }, // decrypting CSV exports, per staff member
+  export: { windowSeconds: 600, max: 10 }, // decrypting PDF exports (and access-code guesses), per staff member
   staffLoginUser: { windowSeconds: 900, max: 5 }, // staff sign-in attempts, per normalized username (brute-force lockout)
   staffLoginIp: { windowSeconds: 900, max: 10 }, // staff sign-in attempts, per client IP (password spraying across usernames)
 } satisfies Record<string, RateLimitRule>;

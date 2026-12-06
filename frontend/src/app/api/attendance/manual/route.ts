@@ -16,7 +16,7 @@ export const POST = handle("manual-attendance", async (req: Request) => {
   const body = manualAttendanceSchema.parse(await req.json());
   const result = await manualAttendance(body.registrationId, body.eventId, body.action, staff.profileId, body.reason, body.idempotencyKey);
 
-  // Name + masked student ID only (the full ID is revealed only in the audited CSV export).
+  // Name + masked student ID only (the full ID is revealed only in the audited PDF export).
   let identity: { fullName: string; maskedStudentId: string } | null = null;
   if (result.registrationId) {
     const { data: reg } = await createAdminClient()

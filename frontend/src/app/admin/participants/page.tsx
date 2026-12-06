@@ -12,7 +12,7 @@ import { Lock } from "lucide-react";
 import { hasActiveFilters, isStudentIdSearch, normalizeParticipantFilters, participantsQuery } from "@/lib/participant-filters";
 import { openSearchTerm, sealSearchTerm } from "@/lib/crypto/tokens";
 import ParticipantFilters from "./ParticipantFilters";
-import ExportCsvButton from "../ExportCsvButton";
+import ExportPdfButton from "../ExportPdfButton";
 
 export const metadata: Metadata = { title: "Participants" };
 
@@ -21,7 +21,7 @@ const isUuid = (v: string | undefined): v is string => !!v && /^[0-9a-f]{8}-[0-9
 /** Shortened 3DES envelope of the participant's name; never the plaintext. */
 function EncryptedName({ preview }: { preview: string }) {
   return (
-    <p className="flex items-center gap-1 text-xs text-[#4b6362] min-w-0" title="Name is encrypted (3DES). It is revealed only in the audited CSV export.">
+    <p className="flex items-center gap-1 text-xs text-[#4b6362] min-w-0" title="Name is encrypted (3DES). It is revealed only in the audited PDF export.">
       <Lock className="w-3 h-3 shrink-0" aria-hidden="true" />
       <span className="sr-only">Encrypted name:</span>
       <span className="font-mono truncate">{preview}</span>
@@ -105,7 +105,7 @@ export default async function ParticipantsPage({
         {/* The export holds decrypted identities: only staff who may decrypt see it, and it asks who and why.
             It exports exactly the filtered rows on screen (all pages), or the whole event when unfiltered. */}
         {activeEventId && can(staff.role, "records.decrypt") && (
-          <ExportCsvButton eventId={activeEventId} eventName={activeEvent?.name} filters={filters} matchCount={total} />
+          <ExportPdfButton eventId={activeEventId} eventName={activeEvent?.name} filters={filters} matchCount={total} />
         )}
       </div>
 
@@ -124,7 +124,7 @@ export default async function ParticipantsPage({
       {(() => {
         const tz = activeEvent?.timezone ?? "UTC";
         const items = rows.map((reg) => {
-          // Names stay encrypted on this page; only the audited CSV export reveals them.
+          // Names stay encrypted on this page; only the audited PDF export reveals them.
           const name = envelopePreview(reg.participant_name_encrypted);
           const att = reg.attendance;
           const attStatus = reg.registration_status === "cancelled" ? "cancelled" : (att?.status ?? "absent");

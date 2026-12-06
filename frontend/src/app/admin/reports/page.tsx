@@ -6,7 +6,7 @@ import { getFilteredEventReport } from "@/lib/services/attendance";
 import { ArrowRight, BarChart2 } from "lucide-react";
 import { can } from "@/lib/auth/permissions";
 import { describeFilters, hasActiveFilters, normalizeParticipantFilters, participantsQuery } from "@/lib/participant-filters";
-import ExportCsvButton from "../ExportCsvButton";
+import ExportPdfButton from "../ExportPdfButton";
 import ReportFilters from "./ReportFilters";
 import ReportsCharts from "./ReportsCharts";
 
@@ -49,7 +49,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
         </div>
         {/* Exports exactly this slice (all attendance states, including cancelled registrations). */}
         {eventId && report && can(staff.role, "records.decrypt") && (
-          <ExportCsvButton eventId={eventId} eventName={activeEvent?.name} filters={filters} matchCount={report.matching} />
+          <ExportPdfButton eventId={eventId} eventName={activeEvent?.name} filters={filters} matchCount={report.matching} />
         )}
       </div>
 

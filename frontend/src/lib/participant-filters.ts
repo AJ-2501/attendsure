@@ -1,7 +1,7 @@
 import { z } from "zod";
 import {
+  accessCodeField,
   auditReasonField,
-  decryptedByField,
   DEPARTMENTS,
   departmentOfSection,
   isDepartment,
@@ -104,7 +104,7 @@ export type ParticipantSearch =
 /**
  * Search without decrypting: a 10-digit student ID (spaces/dashes ignored) is matched by its keyed
  * lookup digest; anything else is matched against the reference code. Names are encrypted and not
- * searchable here; they appear only in the audited CSV export.
+ * searchable here; they appear only in the audited PDF export.
  */
 export function parseParticipantSearch(q: string | null | undefined): ParticipantSearch | null {
   const raw = (q ?? "").normalize("NFKC").trim();
@@ -152,20 +152,21 @@ export function describeFilters(f: ParticipantFilterValues): string[] {
 const rawFilterField = z.string().max(80).optional();
 
 /**
- * Attendance CSV export: it contains decrypted names and student IDs, so it is always attributed and
- * audited. `filters` are the Participants / Reports filters the admin applied; unknown values are dropped
- * (same rules as the list), so the file holds exactly the rows on screen.
+ * Attendance PDF export: it contains decrypted names and student IDs, so it is always attributed (a verified
+ * @ua.edu.ph Google account plus the access code emailed to it) and audited. `filters` are the Participants /
+ * Reports filters the admin applied; unknown values are dropped (same rules as the list), so the file holds
+ * exactly the rows on screen.
  */
-export const exportCsvSchema = z.object({
+export const exportPdfSchema = z.object({
   eventId: z.string().uuid("Select an event"),
-  decryptedBy: decryptedByField,
+  accessCode: accessCodeField,
   reason: auditReasonField,
   filters: z
     .object({ q: rawFilterField, department: rawFilterField, yearLevel: rawFilterField, section: rawFilterField, status: rawFilterField })
     .optional()
     .transform((f) => normalizeParticipantFilters(f ?? {})),
 });
-export type ExportCsvInput = z.input<typeof exportCsvSchema>;
+export type ExportPdfInput = z.input<typeof exportPdfSchema>;
 
 const STATUS_SLUG: Record<string, string> = { absent: "not-arrived", checked_in: "timed-in", completed: "completed" };
 const COLLEGE_SLUG: Record<string, string> = { "College of Nursing": "nursing", "College of Pharmacy": "pharmacy" };

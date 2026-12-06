@@ -35,7 +35,7 @@ describe("getFilteredEventReport", () => {
       row("BSN-1A", "1st Year", "College of Nursing", true, true),
       row(null, null, null),
     ];
-    total = 6; // one cancelled registration on top: the CSV export of this slice holds 6 rows
+    total = 6; // one cancelled registration on top: the PDF export of this slice holds 6 rows
   });
 
   it("reads only non-PII columns of non-cancelled registrations, with the chosen filters", async () => {

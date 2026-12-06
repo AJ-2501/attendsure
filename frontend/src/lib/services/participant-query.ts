@@ -18,7 +18,7 @@ interface Filterable<T> {
 }
 
 /**
- * The Participants filters as a registrations query. Shared by the list and the CSV export so an
+ * The Participants filters as a registrations query. Shared by the list and the PDF export so an
  * export always contains exactly the rows the admin was looking at. Expects normalized filters
  * (normalizeParticipantFilters): only known colleges, sections and statuses reach the database.
  */

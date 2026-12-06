@@ -2,11 +2,35 @@ import type { Metadata } from "next";
 import EventPicker from "../EventPicker";
 import { requirePagePermission } from "@/lib/auth/session";
 import { listAllEvents } from "@/lib/services/events";
-import { getAuditLog } from "@/lib/services/attendance";
+import { getAuditLog, type AuditLogRow } from "@/lib/services/attendance";
 import { formatInZone } from "@/lib/time";
 import Link from "next/link";
 
 export const metadata: Metadata = { title: "Audit Log" };
+
+const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+
+/**
+ * Who did it: the verified Google identity recorded with a PDF export, else the name typed for an older CSV
+ * export (decrypted_by), else the signed-in staff account.
+ */
+function auditActor(r: AuditLogRow): { name: string; email: string | null } | null {
+  const m = r.metadata ?? {};
+  const name = text(m.verified_name) ?? text(m.decrypted_by) ?? text(r.actor?.display_name);
+  const email = text(m.verified_email);
+  return name || email ? { name: name ?? email!, email: name ? email : null } : null;
+}
+
+function ActorCell({ row }: { row: AuditLogRow }) {
+  const who = auditActor(row);
+  if (!who) return <span className="text-slate-400">—</span>;
+  return (
+    <span className="flex flex-col min-w-0">
+      <span className="text-sm text-ink break-words">{who.name}</span>
+      {who.email && <span className="text-xs text-slate-500 break-all">{who.email}</span>}
+    </span>
+  );
+}
 
 export default async function AuditPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const pageOf = (sp: Record<string, string | undefined>) => {
@@ -46,6 +70,10 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
                 <span className="font-mono text-xs bg-slate-100 px-2 py-0.5 rounded truncate">{r.action}</span>
                 <span className="text-xs text-slate-500 shrink-0">{formatInZone(r.created_at, activeEvent?.timezone ?? "UTC")}</span>
               </div>
+              <div className="flex items-baseline gap-1.5 min-w-0">
+                <span className="text-xs font-semibold text-slate-500 shrink-0">By</span>
+                <ActorCell row={r} />
+              </div>
               {r.reason && <p className="text-sm text-slate-600 break-words">{r.reason}</p>}
               <details className="text-xs">
                 <summary className="cursor-pointer text-brand-600 font-semibold min-h-11 flex items-center">Metadata</summary>
@@ -61,12 +89,13 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
               <tr>
                 <th>Time</th>
                 <th>Action</th>
+                <th>By</th>
                 <th>Reason</th>
                 <th>Details</th>
               </tr>
             </thead>
             <tbody>
-              {rows.length === 0 && <tr><td colSpan={4} className="py-10 text-center text-slate-400">No audit records.</td></tr>}
+              {rows.length === 0 && <tr><td colSpan={5} className="py-10 text-center text-slate-400">No audit records.</td></tr>}
               {rows.map((r) => (
                 <tr key={r.id}>
                   <td className="text-xs text-slate-500 whitespace-nowrap">
@@ -74,6 +103,9 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
                   </td>
                   <td>
                     <span className="font-mono text-xs bg-slate-100 px-2 py-0.5 rounded">{r.action}</span>
+                  </td>
+                  <td className="max-w-56">
+                    <ActorCell row={r} />
                   </td>
                   <td className="text-sm text-slate-500 max-w-xs truncate">{r.reason ?? "—"}</td>
                   <td>

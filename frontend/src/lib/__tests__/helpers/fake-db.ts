@@ -8,7 +8,7 @@ export type DbCall = {
   columns?: string;
   filters: [string, ...unknown[]][];
 };
-export type DbResult = { data?: unknown; error?: { code?: string; message: string } | null };
+export type DbResult = { data?: unknown; count?: number | null; error?: { code?: string; message: string } | null };
 
 /**
  * Minimal stand-in for the Supabase query builder: every chained call is recorded, and the query

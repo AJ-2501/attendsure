@@ -47,6 +47,8 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   images: { qualities: [75, 90] },
+  // PDF exports run on the server: load jsPDF's Node build from node_modules instead of bundling it.
+  serverExternalPackages: ["jspdf", "jspdf-autotable"],
   // Pin the project root so the dev server only watches this folder (not all of C:\).
   outputFileTracingRoot: path.join(__dirname),
   turbopack: {

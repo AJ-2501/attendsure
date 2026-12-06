@@ -8,7 +8,7 @@ import { clsx } from "clsx";
 import Link from "next/link";
 import DashboardRealtime from "./DashboardRealtime";
 import DashboardEventSwitcher from "./DashboardEventSwitcher";
-import ExportCsvButton from "./ExportCsvButton";
+import ExportPdfButton from "./ExportPdfButton";
 import { can } from "@/lib/auth/permissions";
 
 export const metadata: Metadata = { title: "Dashboard" };
@@ -85,10 +85,10 @@ export default async function AdminDashboard({ searchParams }: { searchParams: P
         ))}
         {/* Decrypting export: asks who and why, and is audited (staff with records.decrypt only). */}
         {primary && can(staff.role, "records.decrypt") && (
-          <ExportCsvButton eventId={primary.id} eventName={primary.name} className={clsx(QUICK_ACTION, QUICK_SECONDARY, "text-left")}>
+          <ExportPdfButton eventId={primary.id} eventName={primary.name} className={clsx(QUICK_ACTION, QUICK_SECONDARY, "text-left")}>
             <Download className="w-5 h-5" aria-hidden="true" />
-            Export CSV
-          </ExportCsvButton>
+            Export PDF
+          </ExportPdfButton>
         )}
       </nav>
 
