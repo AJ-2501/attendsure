@@ -32,6 +32,7 @@ export function makeFakeDb(resolve: (call: DbCall) => DbResult) {
       neq: filter("neq"),
       ilike: filter("ilike"),
       is: filter("is"),
+      gt: filter("gt"),
       order: filter("order"),
       limit: filter("limit"),
       range: filter("range"),

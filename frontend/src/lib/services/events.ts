@@ -113,13 +113,41 @@ export async function updateEvent(id: string, parsed: EventParsed, actorId: stri
     .select()
     .single<EventRow>();
   if (error) throw error;
-  // audit
-  await db.from("attendance_audit_logs").insert({
-    event_id: id,
-    actor_user_id: actorId,
-    action: "event.updated",
-    metadata: { name: parsed.name, status: parsed.status },
-  });
+
+  // Unused passes carry their expiry from when they were issued: re-derive it from the new settings, or a
+  // pass issued under an older time-in opening / longer validity keeps a stale window (e.g. ~600 min left).
+  // Same rule as register_participant / issue_credential: time-in is valid from max(now, opening) for its TTL.
+  const now = Date.now();
+  const timeInExpiresAt = new Date(Math.max(now, Date.parse(parsed.timeInOpensAt)) + parsed.timeInQrTtlMinutes * 60_000).toISOString();
+  // Time-out passes count from issue: only shorten ones that now outlive the new validity.
+  const maxTimeOutExpiresAt = new Date(now + parsed.timeOutQrTtlMinutes * 60_000).toISOString();
+
+  // Independent writes: run in parallel.
+  const [timeIn, timeOut] = await Promise.all([
+    db
+      .from("qr_credentials")
+      .update({ expires_at: timeInExpiresAt })
+      .eq("event_id", id)
+      .eq("action", "time_in")
+      .is("used_at", null)
+      .is("revoked_at", null),
+    db
+      .from("qr_credentials")
+      .update({ expires_at: maxTimeOutExpiresAt })
+      .eq("event_id", id)
+      .eq("action", "time_out")
+      .is("used_at", null)
+      .is("revoked_at", null)
+      .gt("expires_at", maxTimeOutExpiresAt),
+    db.from("attendance_audit_logs").insert({
+      event_id: id,
+      actor_user_id: actorId,
+      action: "event.updated",
+      metadata: { name: parsed.name, status: parsed.status },
+    }),
+  ]);
+  if (timeIn.error) throw timeIn.error;
+  if (timeOut.error) throw timeOut.error;
   return data;
 }
 
