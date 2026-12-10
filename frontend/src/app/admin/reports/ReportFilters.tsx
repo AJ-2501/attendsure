@@ -3,7 +3,7 @@ import { useState, useTransition } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { clsx } from "clsx";
 import { ChevronDown, Filter, Loader2, X } from "lucide-react";
-import { DEPARTMENTS, YEAR_LEVELS, type Department, type YearLevel } from "@/lib/schemas";
+import { DEPARTMENTS, YEAR_LEVELS, type Department, type SectionCatalog, type YearLevel } from "@/lib/schemas";
 import {
   hasActiveFilters,
   NO_PARTICIPANT_FILTERS,
@@ -16,6 +16,8 @@ import {
 } from "@/lib/participant-filters";
 
 interface Props {
+  /** Every section, inactive ones included (past registrations may use them). */
+  sections: SectionCatalog;
   events: { id: string; name: string }[];
   activeEventId: string;
   department: Department | "";
@@ -32,7 +34,8 @@ const Chevron = () => (
  * "Apply filters" (or Enter); "Clear" resets and applies straight away. The college and year level
  * narrow the section list, and clear a chosen section that no longer fits.
  */
-export default function ReportFilters({ events, activeEventId, department, yearLevel, section }: Props) {
+export default function ReportFilters({ sections, events, activeEventId, department, yearLevel, section }: Props) {
+  const inactive = new Set(sections.filter((s) => !s.active).map((s) => s.code));
   const router = useRouter();
   const pathname = usePathname();
   const [pending, startTransition] = useTransition();
@@ -112,7 +115,7 @@ export default function ReportFilters({ events, activeEventId, department, yearL
             onChange={(e) => {
               const next = e.target.value as Department | "";
               setDepartmentFilter(next);
-              setSectionFilter((s) => sectionAfterDepartmentChange(s, next));
+              setSectionFilter((s) => sectionAfterDepartmentChange(sections, s, next));
             }}
             className="input appearance-none pr-9"
           >
@@ -132,7 +135,7 @@ export default function ReportFilters({ events, activeEventId, department, yearL
             onChange={(e) => {
               const next = e.target.value as YearLevel | "";
               setYearLevelFilter(next);
-              setSectionFilter((s) => sectionAfterYearLevelChange(s, next));
+              setSectionFilter((s) => sectionAfterYearLevelChange(sections, s, next));
             }}
             className="input appearance-none pr-9"
           >
@@ -147,9 +150,14 @@ export default function ReportFilters({ events, activeEventId, department, yearL
         <div className="relative">
           <select id="r-section" name="section" value={sectionFilter} onChange={(e) => setSectionFilter(e.target.value)} className="input appearance-none pr-9">
             <option value="">All sections</option>
-            {sectionGroupsFor(departmentFilter, yearLevelFilter).map((g) => (
+            {sectionGroupsFor(sections, departmentFilter, yearLevelFilter).map((g) => (
               <optgroup key={g.label} label={g.label}>
-                {g.sections.map((s) => <option key={s} value={s}>{s}</option>)}
+                {g.sections.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                    {inactive.has(s) ? " (hidden)" : ""}
+                  </option>
+                ))}
               </optgroup>
             ))}
           </select>

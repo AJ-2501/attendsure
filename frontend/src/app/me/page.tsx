@@ -4,6 +4,8 @@ import { clsx } from "clsx";
 import { CalendarDays, CheckCircle2, Circle, Clock, MapPin, ShieldCheck, AlertTriangle, XCircle, LogIn, LogOut, PartyPopper, CalendarClock } from "lucide-react";
 import { requireStudentPage } from "@/lib/auth/session";
 import { getOwnStudentProfile, getStudentDashboard, listOpenEventsForStudent, type StudentEventRecord } from "@/lib/services/students";
+import { getSectionCatalog } from "@/lib/services/sections";
+import { activeSections } from "@/lib/schemas";
 import { formatInZone, formatTimeRange } from "@/lib/time";
 import { Logo } from "@/components/Brand";
 import SiteFooter from "@/components/SiteFooter";
@@ -204,10 +206,11 @@ export default async function StudentDashboardPage({
   // Unfinished registration goes to onboarding first, keeping the event to register for.
   const student = await requireStudentPage(register);
   // Independent reads in one parallel batch (indexed: registrations_linked_profile_idx, events_status_starts_idx, qr_registration_idx).
-  const [data, profile, openEvents] = await Promise.all([
+  const [data, profile, openEvents, catalog] = await Promise.all([
     getStudentDashboard(student.profileId),
     getOwnStudentProfile(student),
     listOpenEventsForStudent(student.profileId),
+    getSectionCatalog(),
   ]);
   const target = register ? openEvents.find((e) => e.id === register) : undefined;
   const now = new Date().getTime();
@@ -380,7 +383,7 @@ export default async function StudentDashboardPage({
           </section>
         )}
 
-        {profile && <ProfileForm initial={profile} open={Boolean(regError)} />}
+        {profile && <ProfileForm initial={profile} open={Boolean(regError)} sections={activeSections(catalog)} />}
         <ClaimForm />
 
         <p className="text-center text-xs text-[#4b6362]">

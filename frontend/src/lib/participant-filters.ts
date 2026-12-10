@@ -2,13 +2,13 @@ import { z } from "zod";
 import {
   accessCodeField,
   auditReasonField,
-  DEPARTMENTS,
   departmentOfSection,
   isDepartment,
-  SECTION_GROUPS_BY_DEPARTMENT,
-  YEAR_LEVELS,
+  isYearLevel,
+  sectionGroupsFor,
   yearLevelFromSection,
   type Department,
+  type SectionCatalog,
   type YearLevel,
 } from "@/lib/schemas";
 
@@ -31,21 +31,23 @@ export interface ParticipantFilterValues {
 
 export const NO_PARTICIPANT_FILTERS: ParticipantFilterValues = { q: "", department: "", yearLevel: "", section: "", status: "" };
 
-export const isYearLevel = (v: string | null | undefined): v is YearLevel => (YEAR_LEVELS as readonly string[]).includes(v ?? "");
+// Shared with the student forms (schemas.ts); re-exported for the filter components.
+export { isYearLevel, sectionGroupsFor };
 
 /** True when a known `section` fits the chosen college and year level (blank filters fit anything). */
-function sectionFits(section: string, department: string, yearLevel: string): boolean {
-  const sectionDept = departmentOfSection(section);
+function sectionFits(sections: SectionCatalog, section: string, department: string, yearLevel: string): boolean {
+  const sectionDept = departmentOfSection(sections, section);
   if (!sectionDept) return false;
   if (department && sectionDept !== department) return false;
-  return !yearLevel || yearLevelFromSection(section) === yearLevel;
+  return !yearLevel || yearLevelFromSection(sections, section) === yearLevel;
 }
 
 /**
  * Clean filter values from the URL: unknown colleges, year levels, sections and statuses are dropped
  * (never sent to the database), and a section is kept only if it fits the chosen college and year level.
+ * `sections`: the whole catalog, inactive ones included, so past registrations stay filterable.
  */
-export function normalizeParticipantFilters(raw: {
+export function normalizeParticipantFilters(sections: SectionCatalog, raw: {
   q?: string | null;
   department?: string | null;
   yearLevel?: string | null;
@@ -60,33 +62,21 @@ export function normalizeParticipantFilters(raw: {
     q: raw.q?.trim() ?? "",
     department,
     yearLevel,
-    section: section && sectionFits(section, department, yearLevel) ? section : "",
+    section: section && sectionFits(sections, section, department, yearLevel) ? section : "",
     status,
   };
 }
 
-/**
- * Section dropdown groups: the chosen college's (every college's for "All"), narrowed to the chosen
- * year level when there is one. Groups left without sections are dropped.
- */
-export function sectionGroupsFor(department: string, yearLevel = "") {
-  const depts = isDepartment(department) ? [department] : DEPARTMENTS;
-  return depts
-    .flatMap((d) => SECTION_GROUPS_BY_DEPARTMENT[d])
-    .map((g) => (yearLevel ? { ...g, sections: g.sections.filter((s) => yearLevelFromSection(s) === yearLevel) } : g))
-    .filter((g) => g.sections.length > 0);
-}
-
 /** The section to keep after switching college: cleared when it belongs to a different one. */
-export function sectionAfterDepartmentChange(section: string, department: string): string {
+export function sectionAfterDepartmentChange(sections: SectionCatalog, section: string, department: string): string {
   if (!section || !department) return section;
-  return departmentOfSection(section) === department ? section : "";
+  return departmentOfSection(sections, section) === department ? section : "";
 }
 
 /** The section to keep after switching year level: cleared when it's from another year. */
-export function sectionAfterYearLevelChange(section: string, yearLevel: string): string {
+export function sectionAfterYearLevelChange(sections: SectionCatalog, section: string, yearLevel: string): string {
   if (!section || !yearLevel) return section;
-  return yearLevelFromSection(section) === yearLevel ? section : "";
+  return yearLevelFromSection(sections, section) === yearLevel ? section : "";
 }
 
 export const hasActiveFilters = (f: ParticipantFilterValues) => Boolean(f.q || f.department || f.yearLevel || f.section || f.status);
@@ -154,8 +144,8 @@ const rawFilterField = z.string().max(80).optional();
 /**
  * Attendance PDF export: it contains decrypted names and student IDs, so it is always attributed (a verified
  * @ua.edu.ph Google account plus the access code emailed to it) and audited. `filters` are the Participants /
- * Reports filters the admin applied; unknown values are dropped (same rules as the list), so the file holds
- * exactly the rows on screen.
+ * Reports filters the admin applied, still raw here: the server drops unknown values with
+ * normalizeParticipantFilters (same rules as the list), so the file holds exactly the rows on screen.
  */
 export const exportPdfSchema = z.object({
   eventId: z.string().uuid("Select an event"),
@@ -164,7 +154,7 @@ export const exportPdfSchema = z.object({
   filters: z
     .object({ q: rawFilterField, department: rawFilterField, yearLevel: rawFilterField, section: rawFilterField, status: rawFilterField })
     .optional()
-    .transform((f) => normalizeParticipantFilters(f ?? {})),
+    .transform((f) => f ?? {}),
 });
 export type ExportPdfInput = z.input<typeof exportPdfSchema>;
 

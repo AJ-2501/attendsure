@@ -11,6 +11,7 @@ import {
   sectionAfterYearLevelChange,
   sectionGroupsFor,
 } from "@/lib/participant-filters";
+import { DEFAULT_SECTIONS as S } from "@/lib/schemas";
 import { makeFakeDb } from "./helpers/fake-db";
 import { studentIdDigest } from "@/lib/crypto/tokens";
 import { envelopePreview } from "@/lib/redact";
@@ -27,43 +28,51 @@ const NONE = { q: "", department: "", yearLevel: "", section: "", status: "" } a
 
 describe("section dropdown for the participants filter", () => {
   it("shows every college's groups for All, and only the chosen college's otherwise", () => {
-    expect(sectionGroupsFor("").map((g) => g.label)).toEqual([...["NURSING · BSN-1", "NURSING · BSN-2", "NURSING · BSN-3", "NURSING · BSN-4"], "PHARMACY"]);
-    expect(sectionGroupsFor("College of Nursing").map((g) => g.label)).toEqual(["NURSING · BSN-1", "NURSING · BSN-2", "NURSING · BSN-3", "NURSING · BSN-4"]);
-    expect(sectionGroupsFor("College of Nursing").flatMap((g) => g.sections)).toHaveLength(21);
-    expect(sectionGroupsFor("College of Pharmacy")).toEqual([{ label: "PHARMACY", sections: ["PHARMA-1A", "PHARMA-2A", "PHARMA-3A", "PHARMA-4A"] }]);
+    const years = ["1st Year", "2nd Year", "3rd Year", "4th Year"];
+    expect(sectionGroupsFor(S, "").map((g) => g.label)).toEqual([...years.map((y) => `Nursing · ${y}`), ...years.map((y) => `Pharmacy · ${y}`)]);
+    expect(sectionGroupsFor(S, "College of Nursing").map((g) => g.label)).toEqual(years.map((y) => `Nursing · ${y}`));
+    expect(sectionGroupsFor(S, "College of Nursing").flatMap((g) => g.sections)).toHaveLength(21);
+    expect(sectionGroupsFor(S, "College of Pharmacy").flatMap((g) => g.sections)).toEqual(["PHARMA-1A", "PHARMA-2A", "PHARMA-3A", "PHARMA-4A"]);
+  });
+
+  it("lists sections an admin added, under their year level", () => {
+    const added = [...S, { code: "BSN-1H", department: "College of Nursing" as const, yearLevel: "1st Year" as const, active: true }];
+    expect(sectionGroupsFor(added, "College of Nursing", "1st Year")).toEqual([
+      { label: "Nursing · 1st Year", sections: ["BSN-1A", "BSN-1B", "BSN-1C", "BSN-1D", "BSN-1E", "BSN-1F", "BSN-1G", "BSN-1H"] },
+    ]);
   });
 
   it("clears a section that doesn't belong to the newly chosen college", () => {
-    expect(sectionAfterDepartmentChange("BSN-2B", "College of Pharmacy")).toBe("");
-    expect(sectionAfterDepartmentChange("PHARMA-1A", "College of Nursing")).toBe("");
+    expect(sectionAfterDepartmentChange(S, "BSN-2B", "College of Pharmacy")).toBe("");
+    expect(sectionAfterDepartmentChange(S, "PHARMA-1A", "College of Nursing")).toBe("");
   });
 
   it("keeps a section that fits, and any section when switching to All", () => {
-    expect(sectionAfterDepartmentChange("BSN-2B", "College of Nursing")).toBe("BSN-2B");
-    expect(sectionAfterDepartmentChange("PHARMA-3A", "")).toBe("PHARMA-3A");
-    expect(sectionAfterDepartmentChange("", "College of Nursing")).toBe("");
+    expect(sectionAfterDepartmentChange(S, "BSN-2B", "College of Nursing")).toBe("BSN-2B");
+    expect(sectionAfterDepartmentChange(S, "PHARMA-3A", "")).toBe("PHARMA-3A");
+    expect(sectionAfterDepartmentChange(S, "", "College of Nursing")).toBe("");
   });
 });
 
 describe("year level filter", () => {
   it("narrows the section list to the chosen year, dropping empty groups", () => {
-    expect(sectionGroupsFor("", "2nd Year")).toEqual([
-      { label: "NURSING · BSN-2", sections: ["BSN-2A", "BSN-2B", "BSN-2C", "BSN-2D", "BSN-2E", "BSN-2F"] },
-      { label: "PHARMACY", sections: ["PHARMA-2A"] },
+    expect(sectionGroupsFor(S, "", "2nd Year")).toEqual([
+      { label: "Nursing · 2nd Year", sections: ["BSN-2A", "BSN-2B", "BSN-2C", "BSN-2D", "BSN-2E", "BSN-2F"] },
+      { label: "Pharmacy · 2nd Year", sections: ["PHARMA-2A"] },
     ]);
-    expect(sectionGroupsFor("College of Pharmacy", "4th Year")).toEqual([{ label: "PHARMACY", sections: ["PHARMA-4A"] }]);
+    expect(sectionGroupsFor(S, "College of Pharmacy", "4th Year")).toEqual([{ label: "Pharmacy · 4th Year", sections: ["PHARMA-4A"] }]);
   });
 
   it("clears a section from another year, keeps one that fits", () => {
-    expect(sectionAfterYearLevelChange("BSN-2B", "3rd Year")).toBe("");
-    expect(sectionAfterYearLevelChange("BSN-3A", "3rd Year")).toBe("BSN-3A");
-    expect(sectionAfterYearLevelChange("BSN-3A", "")).toBe("BSN-3A");
+    expect(sectionAfterYearLevelChange(S, "BSN-2B", "3rd Year")).toBe("");
+    expect(sectionAfterYearLevelChange(S, "BSN-3A", "3rd Year")).toBe("BSN-3A");
+    expect(sectionAfterYearLevelChange(S, "BSN-3A", "")).toBe("BSN-3A");
   });
 
   it("validates the year level and drops a section that doesn't fit it", () => {
-    expect(normalizeParticipantFilters({ yearLevel: "5th Year" }).yearLevel).toBe("");
-    expect(normalizeParticipantFilters({ yearLevel: "2nd Year", section: "bsn-2b" })).toMatchObject({ yearLevel: "2nd Year", section: "BSN-2B" });
-    expect(normalizeParticipantFilters({ yearLevel: "1st Year", section: "BSN-2B" })).toMatchObject({ yearLevel: "1st Year", section: "" });
+    expect(normalizeParticipantFilters(S, { yearLevel: "5th Year" }).yearLevel).toBe("");
+    expect(normalizeParticipantFilters(S, { yearLevel: "2nd Year", section: "bsn-2b" })).toMatchObject({ yearLevel: "2nd Year", section: "BSN-2B" });
+    expect(normalizeParticipantFilters(S, { yearLevel: "1st Year", section: "BSN-2B" })).toMatchObject({ yearLevel: "1st Year", section: "" });
     expect(hasActiveFilters({ ...NONE, yearLevel: "1st Year" })).toBe(true);
   });
 
@@ -85,7 +94,7 @@ describe("year level filter", () => {
 
 describe("normalizeParticipantFilters", () => {
   it("keeps valid values and upper-cases the section", () => {
-    expect(normalizeParticipantFilters({ q: " ana ", department: "College of Nursing", section: "bsn-1a", status: "checked_in" })).toEqual({
+    expect(normalizeParticipantFilters(S, { q: " ana ", department: "College of Nursing", section: "bsn-1a", status: "checked_in" })).toEqual({
       q: "ana",
       department: "College of Nursing",
       yearLevel: "",
@@ -95,16 +104,16 @@ describe("normalizeParticipantFilters", () => {
   });
 
   it("lets All colleges pair with any known section", () => {
-    expect(normalizeParticipantFilters({ section: "PHARMA-4A" })).toMatchObject({ department: "", section: "PHARMA-4A" });
+    expect(normalizeParticipantFilters(S, { section: "PHARMA-4A" })).toMatchObject({ department: "", section: "PHARMA-4A" });
   });
 
   it("drops unknown colleges, sections and statuses, and a section from another college", () => {
-    expect(normalizeParticipantFilters({ department: "College of Nursing and Pharmacy", section: "BSN 2-B", status: "deleted" })).toEqual(NONE);
-    expect(normalizeParticipantFilters({ department: "College of Pharmacy", section: "BSN-1A" })).toMatchObject({ department: "College of Pharmacy", section: "" });
+    expect(normalizeParticipantFilters(S, { department: "College of Nursing and Pharmacy", section: "BSN 2-B", status: "deleted" })).toEqual(NONE);
+    expect(normalizeParticipantFilters(S, { department: "College of Pharmacy", section: "BSN-1A" })).toMatchObject({ department: "College of Pharmacy", section: "" });
   });
 
   it("no longer offers cancelled as a status filter", () => {
-    expect(normalizeParticipantFilters({ status: "cancelled" }).status).toBe("");
+    expect(normalizeParticipantFilters(S, { status: "cancelled" }).status).toBe("");
   });
 
   it("reports whether any filter is active", () => {

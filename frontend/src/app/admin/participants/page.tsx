@@ -11,6 +11,7 @@ import { redirect } from "next/navigation";
 import { Lock } from "lucide-react";
 import { hasActiveFilters, isStudentIdSearch, normalizeParticipantFilters, participantsQuery } from "@/lib/participant-filters";
 import { openSearchTerm, sealSearchTerm } from "@/lib/crypto/tokens";
+import { getSectionCatalog } from "@/lib/services/sections";
 import ParticipantFilters from "./ParticipantFilters";
 import ExportPdfButton from "../ExportPdfButton";
 
@@ -34,7 +35,8 @@ export default async function ParticipantsPage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
-  const sp = await searchParams;
+  // The section list is a shared cache: it loads alongside the search params, before the filters need it.
+  const [sp, catalog] = await Promise.all([searchParams, getSectionCatalog()]);
   // Only a real event id reaches the database (anything else would be a Postgres error, not "no rows").
   const eventId = isUuid(sp.event) ? sp.event : "";
   const pageParam = Number.parseInt(sp.page ?? "1", 10);
@@ -46,7 +48,7 @@ export default async function ParticipantsPage({
   const searchExpired = Boolean(sp.qs) && !sealedOk;
   const rawQ = sealedOk ? sealedQ : sp.q && !isStudentIdSearch(sp.q) ? sp.q : "";
   // Unknown or mismatched college/section/status values from the URL are dropped here.
-  const filters = normalizeParticipantFilters({ q: rawQ, department: sp.department ?? "", yearLevel: sp.yearLevel, section: sp.section, status: sp.status });
+  const filters = normalizeParticipantFilters(catalog, { q: rawQ, department: sp.department ?? "", yearLevel: sp.yearLevel, section: sp.section, status: sp.status });
   if (sp.q && isStudentIdSearch(sp.q)) {
     redirect(`/admin/participants?${participantsQuery(eventId, { ...filters, q: sp.q }, page, sealSearchTerm(sp.q.trim()))}`);
   }
@@ -111,6 +113,7 @@ export default async function ParticipantsPage({
 
       {/* Filters */}
       <ParticipantFilters
+        sections={catalog}
         events={events}
         activeEventId={activeEventId}
         q={q}

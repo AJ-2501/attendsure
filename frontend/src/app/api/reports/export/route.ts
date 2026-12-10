@@ -10,7 +10,8 @@ import {
   readExportVerifier,
 } from "@/lib/auth/export-verify";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { auditFilters, exportPdfSchema, filterSlug } from "@/lib/participant-filters";
+import { auditFilters, exportPdfSchema, filterSlug, normalizeParticipantFilters } from "@/lib/participant-filters";
+import { getSectionCatalog } from "@/lib/services/sections";
 import { countExportRows, exportAttendancePdf } from "@/lib/services/attendance";
 import { getEventById } from "@/lib/services/events";
 import { createAdminClient } from "@/lib/supabase/server";
@@ -59,7 +60,9 @@ export const POST = handle("export-pdf", async (req: NextRequest) => {
   const staff = await requirePermission("records.decrypt");
   // filters arrive normalized (unknown values dropped), exactly as the Participants list applies them.
   // Validated before the rate limit, so a mistyped reason doesn't use up an export; every code guess does.
-  const { eventId, accessCode, reason, filters } = exportPdfSchema.parse(await req.json());
+  const [body, catalog] = await Promise.all([req.json(), getSectionCatalog()]);
+  const { eventId, accessCode, reason, filters: rawFilters } = exportPdfSchema.parse(body);
+  const filters = normalizeParticipantFilters(catalog, rawFilters);
   if (!(await checkRateLimit("export", staff.profileId, false))) {
     return fail(429, "RATE_LIMITED", "Too many exports. Wait a few minutes and try again.");
   }

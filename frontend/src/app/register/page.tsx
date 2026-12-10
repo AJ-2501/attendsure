@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getSessionProfile } from "@/lib/auth/session";
 import { isStaffRole } from "@/lib/auth/permissions";
+import { activeSections } from "@/lib/schemas";
+import { getSectionCatalog } from "@/lib/services/sections";
 import StaffRegisterForm from "./RegisterForm";
 
 export const metadata: Metadata = { title: "Register" };
@@ -16,8 +18,8 @@ export const dynamic = "force-dynamic";
 export default async function RegisterPage({ searchParams }: { searchParams: Promise<{ event?: string }> }) {
   const { event } = await searchParams;
   const eventQs = event && /^[0-9a-f-]{36}$/i.test(event) ? event : null;
-  const session = await getSessionProfile();
+  const [session, catalog] = await Promise.all([getSessionProfile(), getSectionCatalog()]);
   if (!session) redirect(`/student/login${eventQs ? `?event=${eventQs}` : ""}`);
   if (!isStaffRole(session.role)) redirect(`/me${eventQs ? `?register=${eventQs}` : "#open-events"}`);
-  return <StaffRegisterForm />;
+  return <StaffRegisterForm sections={activeSections(catalog)} />;
 }

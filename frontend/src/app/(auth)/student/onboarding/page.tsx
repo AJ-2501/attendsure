@@ -4,7 +4,8 @@ import AuthShell from "@/components/AuthShell";
 import { isStaffRole } from "@/lib/auth/permissions";
 import { getAuthDisplayName, getSessionProfile } from "@/lib/auth/session";
 import { safeNext } from "@/lib/safe-next";
-import { verifiedGoogleName } from "@/lib/schemas";
+import { activeSections, verifiedGoogleName } from "@/lib/schemas";
+import { getSectionCatalog } from "@/lib/services/sections";
 import { getPublishedEvent } from "@/lib/services/events";
 import { registrationPhase } from "@/lib/time";
 import OnboardingForm from "./OnboardingForm";
@@ -18,7 +19,12 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
   const eventId = event && /^[0-9a-f-]{36}$/i.test(event) ? event : null;
   const next = safeNext(rawNext);
 
-  const [session, ev, authName] = await Promise.all([getSessionProfile(), eventId ? getPublishedEvent(eventId) : null, getAuthDisplayName()]);
+  const [session, ev, authName, catalog] = await Promise.all([
+    getSessionProfile(),
+    eventId ? getPublishedEvent(eventId) : null,
+    getAuthDisplayName(),
+    getSectionCatalog(),
+  ]);
   if (!session) redirect(`/student/login${eventId ? `?event=${eventId}` : ""}`);
   if (isStaffRole(session.role)) redirect("/admin");
   if (session.profileComplete) redirect(eventId ? `/me?register=${eventId}` : (next ?? "/me"));
@@ -33,6 +39,7 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
         event={openEvent}
         eventId={eventId}
         next={next}
+        sections={activeSections(catalog)}
       />
     </AuthShell>
   );

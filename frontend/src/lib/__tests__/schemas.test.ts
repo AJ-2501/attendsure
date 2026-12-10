@@ -6,9 +6,14 @@ import {
   DEPARTMENTS,
   departmentOfSection,
   normalizeDepartment,
+  DEFAULT_SECTIONS as S,
   resolveLegacyDepartment,
-  SECTION_GROUPS_BY_DEPARTMENT,
+  sectionGroupsFor,
+  sectionInputSchema,
+  suggestSectionCode,
+  swapSectionPrefix,
   sectionsOf,
+  activeSections,
   yearLevelFromSection,
   correctionSchema,
   lookupSchema,
@@ -21,7 +26,7 @@ const rules = {
   requiredFields: { department: true, year_level: true, email: false },
 };
 
-const schema = buildRegistrationSchema(rules);
+const schema = buildRegistrationSchema(rules, S);
 const validReg = {
   eventId: "3f1c2b4a-8d6e-4f7a-9b0c-1d2e3f4a5b6c",
   fullName: "Juan Dela Cruz",
@@ -73,10 +78,13 @@ describe("Registration schema", () => {
   });
 
   it("enforces university email when email is required by event rules", () => {
-    const emailRequiredSchema = buildRegistrationSchema({
-      ...rules,
-      requiredFields: { ...rules.requiredFields, email: true },
-    });
+    const emailRequiredSchema = buildRegistrationSchema(
+      {
+        ...rules,
+        requiredFields: { ...rules.requiredFields, email: true },
+      },
+      S,
+    );
     expect(emailRequiredSchema.safeParse({ ...valid, email: "jdelacruz.student@ua.edu.ph" }).success).toBe(true);
     expect(emailRequiredSchema.safeParse({ ...valid, email: "" }).success).toBe(false);
     expect(emailRequiredSchema.safeParse({ ...valid, email: "other@nursing.edu.ph" }).success).toBe(false);
@@ -99,20 +107,17 @@ describe("College / department and section mapping", () => {
     expect(DEPARTMENTS).toEqual(["College of Nursing", "College of Pharmacy"]);
   });
 
-  it("groups Nursing by year (NURSING · BSN-1 to BSN-4) and Pharmacy as one PHARMACY group", () => {
-    expect(SECTION_GROUPS_BY_DEPARTMENT["College of Nursing"].map((g) => g.label)).toEqual(["NURSING · BSN-1", "NURSING · BSN-2", "NURSING · BSN-3", "NURSING · BSN-4"]);
-    for (const [i, g] of SECTION_GROUPS_BY_DEPARTMENT["College of Nursing"].entries()) {
-      expect(g.sections.every((s) => s.startsWith(`BSN-${i + 1}`))).toBe(true);
-    }
-    expect(SECTION_GROUPS_BY_DEPARTMENT["College of Pharmacy"]).toEqual([{ label: "PHARMACY", sections: ["PHARMA-1A", "PHARMA-2A", "PHARMA-3A", "PHARMA-4A"] }]);
-    expect(sectionsOf("College of Nursing")).toEqual(Object.values(NURSING).flat());
-    expect(sectionsOf("College of Pharmacy")).toEqual(Object.values(PHARMACY).flat());
-    expect(sectionsOf("")).toEqual([]);
+  it("groups each college's default sections by year level", () => {
+    expect(sectionGroupsFor(S, "College of Nursing")).toEqual(Object.entries(NURSING).map(([year, sections]) => ({ label: `Nursing · ${year}`, sections })));
+    expect(sectionGroupsFor(S, "College of Pharmacy")).toEqual(Object.entries(PHARMACY).map(([year, sections]) => ({ label: `Pharmacy · ${year}`, sections })));
+    expect(sectionsOf(S, "College of Nursing")).toEqual(Object.values(NURSING).flat());
+    expect(sectionsOf(S, "College of Pharmacy")).toEqual(Object.values(PHARMACY).flat());
+    expect(sectionsOf(S, "")).toEqual([]);
   });
 
   it.each(ALL_SECTIONS)("%s offers %s, which is %s", (dept, section, year) => {
-    expect(departmentOfSection(section)).toBe(dept);
-    expect(yearLevelFromSection(section)).toBe(year);
+    expect(departmentOfSection(S, section)).toBe(dept);
+    expect(yearLevelFromSection(S, section)).toBe(year);
     const r = schema.safeParse({ ...validReg, department: dept, section });
     expect(r.success).toBe(true);
     expect(r.data).toMatchObject({ department: dept, section, yearLevel: year });
@@ -132,7 +137,7 @@ describe("College / department and section mapping", () => {
 
   it("derives the year level from the section, ignoring any submitted one", () => {
     expect(schema.safeParse({ ...validReg, section: "BSN-4B", yearLevel: "1st Year" }).data?.yearLevel).toBe("4th Year");
-    expect(yearLevelFromSection("BSCS 3-A")).toBeNull();
+    expect(yearLevelFromSection(S, "BSCS 3-A")).toBeNull();
   });
 
   it("matches a college case-insensitively, without rewriting it to the combined name", () => {
@@ -153,28 +158,28 @@ describe("College / department and section mapping", () => {
   });
 
   it("infers the college from the section when the event does not require it", () => {
-    const optional = buildRegistrationSchema({ ...rules, requiredFields: { ...rules.requiredFields, department: false } });
+    const optional = buildRegistrationSchema({ ...rules, requiredFields: { ...rules.requiredFields, department: false } }, S);
     expect(optional.safeParse({ ...validReg, department: "", section: "PHARMA-2A" }).data).toMatchObject({ department: "College of Pharmacy", yearLevel: "2nd Year" });
     expect(optional.safeParse({ ...validReg, department: "", section: "BSCS 3-A" }).success).toBe(false);
   });
 
   it("resolves the legacy combined college from the section before validation (server side)", () => {
-    expect(resolveLegacyDepartment({ department: "College of Nursing and Pharmacy", section: "bsn-2b" })).toEqual({ department: "College of Nursing", section: "bsn-2b" });
-    expect(resolveLegacyDepartment({ department: "  college of nursing  and pharmacy ", section: "PHARMA-3A" })).toMatchObject({ department: "College of Pharmacy" });
+    expect(resolveLegacyDepartment({ department: "College of Nursing and Pharmacy", section: "bsn-2b" }, S)).toEqual({ department: "College of Nursing", section: "bsn-2b" });
+    expect(resolveLegacyDepartment({ department: "  college of nursing  and pharmacy ", section: "PHARMA-3A" }, S)).toMatchObject({ department: "College of Pharmacy" });
     // Unknown section: blank, so the (strict) schema asks the student to pick instead of storing the legacy value.
-    expect(resolveLegacyDepartment({ department: "College of Nursing and Pharmacy", section: "BSCS 3-A" })).toMatchObject({ department: "" });
+    expect(resolveLegacyDepartment({ department: "College of Nursing and Pharmacy", section: "BSCS 3-A" }, S)).toMatchObject({ department: "" });
     // Anything else passes through untouched (same object).
     const current = { department: "College of Pharmacy", section: "BSN-1A" };
-    expect(resolveLegacyDepartment(current)).toBe(current);
-    expect(resolveLegacyDepartment(null)).toBeNull();
+    expect(resolveLegacyDepartment(current, S)).toBe(current);
+    expect(resolveLegacyDepartment(null, S)).toBeNull();
     // End to end with the registration schema: legacy in, a real college out.
-    expect(schema.safeParse(resolveLegacyDepartment({ ...validReg, department: "College of Nursing and Pharmacy", section: "PHARMA-2A" })).data).toMatchObject({ department: "College of Pharmacy" });
+    expect(schema.safeParse(resolveLegacyDepartment({ ...validReg, department: "College of Nursing and Pharmacy", section: "PHARMA-2A" }, S)).data).toMatchObject({ department: "College of Pharmacy" });
   });
 
   it("drops legacy saved values when prefilling a form", () => {
-    expect(currentDepartmentAndSection("College of Nursing and Pharmacy", "BSN-1A")).toEqual({ department: "", section: "" });
-    expect(currentDepartmentAndSection("College of Nursing", "BSN 2-B")).toEqual({ department: "College of Nursing", section: "" });
-    expect(currentDepartmentAndSection("college of pharmacy", "pharma-3a")).toEqual({ department: "College of Pharmacy", section: "PHARMA-3A" });
+    expect(currentDepartmentAndSection(S, "College of Nursing and Pharmacy", "BSN-1A")).toEqual({ department: "", section: "" });
+    expect(currentDepartmentAndSection(S, "College of Nursing", "BSN 2-B")).toEqual({ department: "College of Nursing", section: "" });
+    expect(currentDepartmentAndSection(S, "college of pharmacy", "pharma-3a")).toEqual({ department: "College of Pharmacy", section: "PHARMA-3A" });
   });
 });
 
@@ -228,5 +233,69 @@ describe("Claim, lookup, and correction schemas", () => {
         timeOut: "2026-10-20T09:00:00Z",
       }).success,
     ).toBe(true);
+  });
+});
+
+describe("sections managed under Admin → Sections", () => {
+  // BSN-1H and an irregular section added; BSN-4D hidden from students.
+  const catalog = [
+    ...S.map((s) => (s.code === "BSN-4D" ? { ...s, active: false } : s)),
+    { code: "BSN-1H", department: "College of Nursing" as const, yearLevel: "1st Year" as const, active: true },
+    { code: "NURSING IRREG", department: "College of Nursing" as const, yearLevel: "2nd Year" as const, active: true },
+  ];
+
+  it("accepts an added section and takes its stored year level, whatever its name", () => {
+    const reg = buildRegistrationSchema(rules, activeSections(catalog));
+    expect(reg.safeParse({ ...validReg, section: "bsn-1h" }).data).toMatchObject({ section: "BSN-1H", yearLevel: "1st Year" });
+    expect(reg.safeParse({ ...validReg, section: "Nursing  irreg" }).data).toMatchObject({ section: "NURSING IRREG", yearLevel: "2nd Year" });
+  });
+
+  it("no longer lets students pick a hidden section, but still knows its college and year", () => {
+    const reg = buildRegistrationSchema(rules, activeSections(catalog));
+    expect(reg.safeParse({ ...validReg, section: "BSN-4D" }).success).toBe(false);
+    expect(currentDepartmentAndSection(activeSections(catalog), "College of Nursing", "BSN-4D")).toEqual({ department: "College of Nursing", section: "" });
+    expect(departmentOfSection(catalog, "BSN-4D")).toBe("College of Nursing");
+    expect(yearLevelFromSection(catalog, "BSN-4D")).toBe("4th Year");
+  });
+
+  it("validates what an admin types for a new section", () => {
+    expect(sectionInputSchema.parse({ department: "College of Nursing", yearLevel: "1st Year", code: "  bsn-1h " })).toEqual({
+      department: "College of Nursing",
+      yearLevel: "1st Year",
+      code: "BSN-1H",
+    });
+    const bad = sectionInputSchema.safeParse({ department: "College of Arts", yearLevel: "5th Year", code: "<b>" });
+    expect(Object.keys(bad.error?.flatten().fieldErrors ?? {}).sort()).toEqual(["code", "department", "yearLevel"]);
+  });
+});
+
+describe("section name prefix when adding a section", () => {
+  it("learns the prefix from the year's sections and suggests the letter after the last one", () => {
+    expect(suggestSectionCode(S, "College of Nursing", "1st Year")).toEqual({ prefix: "BSN-1", next: "H" });
+    expect(suggestSectionCode(S, "College of Nursing", "3rd Year")).toEqual({ prefix: "BSN-3", next: "E" });
+    expect(suggestSectionCode(S, "College of Pharmacy", "2nd Year")).toEqual({ prefix: "PHARMA-2", next: "B" });
+  });
+
+  it("falls back to the college's usual prefix for a year with no sections, and waits for both choices", () => {
+    const noFourth = S.filter((s) => s.yearLevel !== "4th Year");
+    expect(suggestSectionCode(noFourth, "College of Nursing", "4th Year")).toEqual({ prefix: "BSN-4", next: "A" });
+    expect(suggestSectionCode(S, "College of Nursing", "")).toEqual({ prefix: "", next: null });
+    expect(suggestSectionCode(S, "", "1st Year")).toEqual({ prefix: "", next: null });
+  });
+
+  it("counts hidden sections as taken, and fills a gap only once Z is used", () => {
+    const hiddenH = [...S, { code: "BSN-1H", department: "College of Nursing" as const, yearLevel: "1st Year" as const, active: false }];
+    expect(suggestSectionCode(hiddenH, "College of Nursing", "1st Year").next).toBe("I");
+    const gapped = [...S.filter((s) => s.code !== "BSN-1C"), { code: "BSN-1Z", department: "College of Nursing" as const, yearLevel: "1st Year" as const, active: true }];
+    expect(suggestSectionCode(gapped, "College of Nursing", "1st Year").next).toBe("C");
+  });
+
+  it("moves a name on the old prefix to the new one, and leaves custom names alone", () => {
+    expect(swapSectionPrefix("", "BSN-1", "BSN-2")).toBe("BSN-2");
+    expect(swapSectionPrefix("BSN-1", "BSN-1", "BSN-2")).toBe("BSN-2");
+    expect(swapSectionPrefix("bsn-1h", "BSN-1", "BSN-2")).toBe("BSN-2H");
+    expect(swapSectionPrefix("BSN-1H", "BSN-1", "PHARMA-1")).toBe("PHARMA-1H");
+    expect(swapSectionPrefix("NURSING IRREG", "BSN-1", "BSN-2")).toBe("NURSING IRREG");
+    expect(swapSectionPrefix("BSN-10A", "BSN-1", "BSN-2")).toBe("BSN-10A");
   });
 });

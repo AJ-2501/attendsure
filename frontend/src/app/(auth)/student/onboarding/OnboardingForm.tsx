@@ -1,10 +1,10 @@
 "use client";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { AlertTriangle, CheckCircle2, Loader2, Lock, LogOut, UserRound } from "lucide-react";
-import { STUDENT_ID_EXAMPLE, studentDetailsSchema, studentIdField, type StudentDetailsInput } from "@/lib/schemas";
+import { buildStudentDetailsSchema, STUDENT_ID_EXAMPLE, studentIdField, type SectionCatalog, type StudentDetailsInput } from "@/lib/schemas";
 import DepartmentSectionFields, { sectionFitsDepartment } from "@/components/DepartmentSectionFields";
 import LockedValue from "@/components/LockedValue";
 import { createClient } from "@/lib/supabase/client";
@@ -34,6 +34,7 @@ export default function OnboardingForm({
   event,
   eventId,
   next,
+  sections,
 }: {
   email: string | null;
   /** The Google account's name when it is a usable full name: shown read-only (the server uses it, not the form). */
@@ -41,11 +42,14 @@ export default function OnboardingForm({
   event: { id: string; name: string } | null;
   eventId: string | null;
   next: string | null;
+  /** The sections students may pick (Admin → Sections). */
+  sections: SectionCatalog;
 }) {
   const router = useRouter();
   const [formError, setFormError] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
   const [switching, setSwitching] = useState(false);
+  const schema = useMemo(() => buildStudentDetailsSchema(sections), [sections]);
   const {
     register,
     handleSubmit,
@@ -56,7 +60,7 @@ export default function OnboardingForm({
     control,
     formState: { errors, isSubmitting },
   } = useForm<FormValues>({
-    resolver: zodResolver(studentDetailsSchema),
+    resolver: zodResolver(schema),
     mode: "onTouched",
     // Consent is never pre-ticked: it must be the student's own choice (Data Privacy Act of 2012).
     defaultValues: { fullName: googleName ?? "", studentId: "", section: "", department: "" },
@@ -186,12 +190,13 @@ export default function OnboardingForm({
           />
         </Field>
         <DepartmentSectionFields
+          sections={sections}
           department={department}
           section={section}
           departmentProps={register("department", {
             // A section from the other college no longer fits: clear it so the student picks again.
             onChange: (e) => {
-              if (!sectionFitsDepartment(getValues("section"), e.target.value)) setValue("section", "");
+              if (!sectionFitsDepartment(sections, getValues("section"), e.target.value)) setValue("section", "");
             },
           })}
           sectionProps={register("section")}

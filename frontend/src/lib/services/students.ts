@@ -4,7 +4,8 @@ import { createAdminClient } from "@/lib/supabase/server";
 import { sessionProfileRow, type SessionProfile } from "@/lib/auth/session";
 import { FIELD, tdesDecrypt, tdesEncrypt } from "@/lib/crypto/tdes";
 import { deriveQrToken, newAccessToken, studentIdDigest } from "@/lib/crypto/tokens";
-import { normalizeName, normalizeStudentId, resolveLegacyDepartment, studentIdField, studentProfileUpdateSchema, type StudentDetails } from "@/lib/schemas";
+import { activeSections, buildStudentProfileUpdateSchema, normalizeName, normalizeStudentId, resolveLegacyDepartment, studentIdField, type StudentDetails } from "@/lib/schemas";
+import { getSectionCatalog } from "@/lib/services/sections";
 import { registerParticipant } from "@/lib/services/registrations";
 import { listPublishedEvents } from "@/lib/services/events";
 import { effectiveStatus, registrationPhase, timeOutWindow } from "@/lib/time";
@@ -409,9 +410,9 @@ const LOCKED_NAME = "Your name comes from your Google account and can't be chang
 
 /** Update saved details. Section, year level and department only: name and student ID are locked. */
 export async function updateStudentProfile(profileId: string, raw: unknown): Promise<{ ok: true } | { ok: false; fields: Record<string, string[]> }> {
-  const input = resolveLegacyDepartment((raw ?? {}) as Record<string, unknown>);
-  const parsed = studentProfileUpdateSchema.safeParse(input);
-  const current = await getStudentProfile(profileId);
+  const [catalog, current] = await Promise.all([getSectionCatalog(), getStudentProfile(profileId)]);
+  const input = resolveLegacyDepartment((raw ?? {}) as Record<string, unknown>, catalog);
+  const parsed = buildStudentProfileUpdateSchema(activeSections(catalog)).safeParse(input);
   if (!current) return { ok: false, fields: { form: ["Finish your registration first."] } };
 
   // Reject tampered requests that try to change a locked field (blank or unchanged values are fine).

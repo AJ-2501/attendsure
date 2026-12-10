@@ -7,6 +7,7 @@ import { ArrowRight, BarChart2 } from "lucide-react";
 import { can } from "@/lib/auth/permissions";
 import { describeFilters, hasActiveFilters, normalizeParticipantFilters, participantsQuery } from "@/lib/participant-filters";
 import ExportPdfButton from "../ExportPdfButton";
+import { getSectionCatalog } from "@/lib/services/sections";
 import ReportFilters from "./ReportFilters";
 import ReportsCharts from "./ReportsCharts";
 
@@ -15,10 +16,11 @@ export const metadata: Metadata = { title: "Reports" };
 const isUuid = (v: string | undefined): v is string => !!v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 
 export default async function ReportsPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
-  const sp = await searchParams;
+  // The section list is a shared cache: it loads alongside the search params, before the filters need it.
+  const [sp, catalog] = await Promise.all([searchParams, getSectionCatalog()]);
   // Unknown or mismatched college / year level / section values from the URL are dropped (same rules as Participants).
   // Reports have no search or status filter: they show every attendance state.
-  const filters = normalizeParticipantFilters({ department: sp.department, yearLevel: sp.yearLevel, section: sp.section });
+  const filters = normalizeParticipantFilters(catalog, { department: sp.department, yearLevel: sp.yearLevel, section: sp.section });
   const { department, yearLevel, section } = filters;
   const filtered = hasActiveFilters(filters);
 
@@ -53,7 +55,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
         )}
       </div>
 
-      <ReportFilters events={events} activeEventId={eventId} department={department} yearLevel={yearLevel} section={section} />
+      <ReportFilters sections={catalog} events={events} activeEventId={eventId} department={department} yearLevel={yearLevel} section={section} />
 
       {stats && (
         <>

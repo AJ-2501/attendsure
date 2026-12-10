@@ -17,6 +17,7 @@ type ParticipantViewRow = ParticipantListRow & {
 import type { EventParsed } from "@/lib/schemas";
 import { normalizeParticipantFilters } from "@/lib/participant-filters";
 import { applyParticipantFilters } from "@/lib/services/participant-query";
+import { getSectionCatalog } from "@/lib/services/sections";
 
 /** Deduplicated per request (React cache): repeated calls in one render share one query. */
 export const listPublishedEvents = cache(async (): Promise<EventRow[]> => {
@@ -196,7 +197,7 @@ export async function listParticipants(opts: {
   const db = createAdminClient();
   const from = (opts.page - 1) * opts.pageSize;
   // Same filter rules as the PDF export (participant-query.ts), so both always show the same rows.
-  const filters = normalizeParticipantFilters(opts);
+  const filters = normalizeParticipantFilters(await getSectionCatalog(), opts);
   // participant_list_view flattens attendance onto each registration so the order holds across every page
   // (PostgREST can't order parents by an embedded column): Completed, Timed in, Not arrived, Cancelled;
   // within each, the most recent time-out / time-in / registration first.

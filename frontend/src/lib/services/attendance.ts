@@ -6,7 +6,8 @@ import { FIELD, tdesDecrypt, type FieldKey } from "@/lib/crypto/tdes";
 import { getEventById } from "@/lib/services/events";
 import { formatExportDateTime, formatInZone, formatTimeRange } from "@/lib/time";
 import { describeFilters, NO_PARTICIPANT_FILTERS, type ParticipantFilterValues } from "@/lib/participant-filters";
-import { DEPARTMENTS, SECTION_GROUPS_BY_DEPARTMENT, YEAR_LEVELS } from "@/lib/schemas";
+import { DEPARTMENTS, YEAR_LEVELS } from "@/lib/schemas";
+import { getSectionCatalog } from "@/lib/services/sections";
 import { applyParticipantFilters, attendanceEmbed } from "@/lib/services/participant-query";
 import type { AttendanceRow, EventStats, RegistrationRow } from "@/lib/types";
 import { jsPDF } from "jspdf";
@@ -148,11 +149,10 @@ type ReportRow = { department: string | null; year_level: string | null; section
 /** PostgREST returns at most this many rows per request (Supabase's default max-rows). */
 const REPORT_PAGE = 1000;
 const NO_GROUP = "(none)";
-// Groups in the order the forms list them; anything else (legacy values, "(none)") after, alphabetically.
-const SECTION_ORDER = DEPARTMENTS.flatMap((d) => SECTION_GROUPS_BY_DEPARTMENT[d].flatMap((g) => g.sections));
-const KNOWN_ORDER: Record<"department" | "year_level" | "section", readonly string[]> = { department: DEPARTMENTS, year_level: YEAR_LEVELS, section: SECTION_ORDER };
+type GroupKey = "department" | "year_level" | "section";
 
-function breakdown(rows: ReportRow[], key: keyof typeof KNOWN_ORDER): BreakdownRow[] {
+// Groups in the order the forms list them; anything else (legacy values, "(none)") after, alphabetically.
+function breakdown(rows: ReportRow[], key: GroupKey, order: readonly string[]): BreakdownRow[] {
   const groups = new Map<string, BreakdownRow>();
   for (const r of rows) {
     const label = r[key]?.trim() || NO_GROUP;
@@ -163,7 +163,7 @@ function breakdown(rows: ReportRow[], key: keyof typeof KNOWN_ORDER): BreakdownR
     groups.set(label, g);
   }
   const rank = (label: string) => {
-    const i = KNOWN_ORDER[key].indexOf(label);
+    const i = order.indexOf(label);
     return i === -1 ? Number.MAX_SAFE_INTEGER : i;
   };
   return [...groups.values()].sort((a, b) => rank(a.label) - rank(b.label) || a.label.localeCompare(b.label));
@@ -201,7 +201,7 @@ export async function getFilteredEventReport(eventId: string, filters: Partial<R
   }
   let countQuery = db.from("participant_list_view").select("id", { count: "exact", head: true });
   for (const [column, value] of matches) countQuery = countQuery.eq(column, value);
-  const [rows, { count, error }] = await Promise.all([allRows(), countQuery]);
+  const [rows, { count, error }, catalog] = await Promise.all([allRows(), countQuery, getSectionCatalog()]);
   if (error) throw error;
 
   return {
@@ -211,9 +211,9 @@ export async function getFilteredEventReport(eventId: string, filters: Partial<R
       timed_out: rows.filter((r) => r.time_out_at).length,
     },
     matching: count ?? rows.length,
-    departmentData: breakdown(rows, "department"),
-    sectionData: breakdown(rows, "section"),
-    yearData: breakdown(rows, "year_level"),
+    departmentData: breakdown(rows, "department", DEPARTMENTS),
+    sectionData: breakdown(rows, "section", catalog.map((s) => s.code)),
+    yearData: breakdown(rows, "year_level", YEAR_LEVELS),
   };
 }
 

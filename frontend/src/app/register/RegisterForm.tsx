@@ -2,7 +2,7 @@
 import { Suspense, useState, useEffect, useMemo } from "react";
 import { useForm, useWatch, type Resolver } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { buildRegistrationSchema, currentDepartmentAndSection } from "@/lib/schemas";
+import { buildRegistrationSchema, currentDepartmentAndSection, type SectionCatalog } from "@/lib/schemas";
 import DepartmentSectionFields, { sectionFitsDepartment } from "@/components/DepartmentSectionFields";
 import { AlertTriangle, CheckCircle, ChevronDown, ChevronLeft, Loader2, Lock, ShieldCheck, UserRound } from "lucide-react";
 import Link from "next/link";
@@ -43,11 +43,11 @@ interface FormValues {
 type State = "idle" | "submitting" | "done" | "error";
 
 /** Staff-facing manual registration (walk-ins). Students use sign-up + one-tap registration instead. */
-export default function StaffRegisterForm() {
+export default function StaffRegisterForm({ sections }: { sections: SectionCatalog }) {
   // useSearchParams() requires a Suspense boundary.
   return (
     <Suspense>
-      <RegisterForm />
+      <RegisterForm sections={sections} />
     </Suspense>
   );
 }
@@ -66,7 +66,7 @@ const FIELD_ORDER: (keyof FormValues)[] = ["eventId", "fullName", "studentId", "
 const DEFAULT_REQUIRED_FIELDS = { department: true, year_level: true, email: true };
 const requiredFieldsOf = (e: EventSummary | null | undefined) => e?.required_fields ?? DEFAULT_REQUIRED_FIELDS;
 
-function RegisterForm() {
+function RegisterForm({ sections }: { sections: SectionCatalog }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [events, setEvents] = useState<EventSummary[]>([]);
@@ -86,10 +86,11 @@ function RegisterForm() {
         ev
           ? { studentIdPattern: ev.student_id_pattern, studentIdHint: ev.student_id_hint, requiredFields }
           : { studentIdPattern: "^.+$", studentIdHint: "Enter your student ID", requiredFields },
+        sections,
       );
       return (zodResolver(regSchema) as unknown as Resolver<FormValues>)(values, ctx, opts);
     },
-    [events],
+    [events, sections],
   );
 
   const {
@@ -121,7 +122,7 @@ function RegisterForm() {
           setValue("fullName", p.fullName);
           setValue("studentId", p.studentId);
           // Legacy college/section values come back empty so they're picked from the new lists.
-          const saved = currentDepartmentAndSection(p.department, p.section);
+          const saved = currentDepartmentAndSection(sections, p.department, p.section);
           setValue("department", saved.department);
           setValue("section", saved.section);
         }
@@ -136,7 +137,7 @@ function RegisterForm() {
         setServerMessage("Couldn't load events. Check your connection and refresh the page.");
       })
       .finally(() => setLoadingEvents(false));
-  }, [searchParams, setValue]);
+  }, [searchParams, sections, setValue]);
 
   useEffect(() => {
     if (preselect && events.length) setValue("eventId", preselect, { shouldValidate: false });
@@ -298,12 +299,13 @@ function RegisterForm() {
             </div>
 
             <DepartmentSectionFields
+              sections={sections}
               department={department}
               section={section}
               departmentProps={register("department", {
                 // A section from the other college no longer fits: clear it so it's picked again.
                 onChange: (e) => {
-                  if (!sectionFitsDepartment(getValues("section"), e.target.value)) setValue("section", "");
+                  if (!sectionFitsDepartment(sections, getValues("section"), e.target.value)) setValue("section", "");
                 },
               })}
               sectionProps={register("section")}

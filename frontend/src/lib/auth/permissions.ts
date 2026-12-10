@@ -10,6 +10,7 @@ export type Permission =
   | "attendance.correct"
   | "credentials.manage"
   | "events.manage"
+  | "sections.manage"
   | "reports.view"
   | "reports.export"
   | "records.decrypt"
@@ -27,6 +28,7 @@ const MATRIX: Record<StaffRole, Permission[]> = {
     "attendance.correct",
     "credentials.manage",
     "events.manage",
+    "sections.manage",
     "reports.view",
     "reports.export",
     "records.decrypt",
@@ -41,6 +43,7 @@ const MATRIX: Record<StaffRole, Permission[]> = {
     "attendance.correct",
     "credentials.manage",
     "events.manage",
+    "sections.manage",
     "reports.view",
     "reports.export",
     "records.decrypt",

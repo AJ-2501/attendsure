@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { signOutEverywhere } from "@/lib/auth/sign-out";
-import { LayoutDashboard, ScanLine, Users, Calendar, BarChart2, ClipboardList, LogOut, Menu, X, Home } from "lucide-react";
+import { LayoutDashboard, ScanLine, Users, Calendar, BarChart2, ClipboardList, LogOut, Menu, X, Home, Layers } from "lucide-react";
 import { clsx } from "clsx";
 import { Logo } from "@/components/Brand";
 import { can, type Permission } from "@/lib/auth/permissions";
@@ -13,6 +13,7 @@ const LINKS: { href: string; icon: typeof Home; label: string; exact?: boolean; 
   { href: "/admin/scanner", icon: ScanLine, label: "Scanner" },
   { href: "/admin/participants", icon: Users, label: "Attendance" },
   { href: "/admin/events", icon: Calendar, label: "Events" },
+  { href: "/admin/sections", icon: Layers, label: "Sections", permission: "sections.manage" },
   { href: "/admin/reports", icon: BarChart2, label: "Reports" },
   { href: "/admin/audit", icon: ClipboardList, label: "Audit Log" },
 ];

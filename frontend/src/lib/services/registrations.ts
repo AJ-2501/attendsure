@@ -3,7 +3,8 @@ import { cache } from "react";
 import { createAdminClient } from "@/lib/supabase/server";
 import { FIELD, tdesDecrypt, tdesEncrypt } from "@/lib/crypto/tdes";
 import { newAccessToken, newQrCredential, newReferenceCode, sha256Hex, studentIdDigest } from "@/lib/crypto/tokens";
-import { buildRegistrationSchema, normalizeReferenceCode, normalizeStudentId, resolveLegacyDepartment, withFixedRules, type RegistrationRules } from "@/lib/schemas";
+import { activeSections, buildRegistrationSchema, normalizeReferenceCode, normalizeStudentId, resolveLegacyDepartment, withFixedRules, type RegistrationRules } from "@/lib/schemas";
+import { getSectionCatalog } from "@/lib/services/sections";
 import { serverEnv } from "@/lib/env";
 import type { AttendanceRow, CredentialRow, EventRow, RegistrationRow } from "@/lib/types";
 
@@ -30,13 +31,17 @@ export async function registerParticipant(raw: unknown, preloadedEvent?: EventRo
   if (!/^[0-9a-f-]{36}$/i.test(eventId)) return { ok: false, code: "VALIDATION_ERROR", fields: { eventId: ["Select an event"] } };
 
   // A caller that already loaded the event (in parallel with its own checks) saves a round trip here.
-  const event =
+  // The section list (shared cache) loads alongside the event.
+  const [event, catalog] = await Promise.all([
     preloadedEvent !== undefined && (preloadedEvent === null || preloadedEvent.id === eventId)
       ? preloadedEvent
-      : (await db.from("events").select("*").eq("id", eventId).maybeSingle<EventRow>()).data;
+      : db.from("events").select("*").eq("id", eventId).maybeSingle<EventRow>().then((r) => r.data),
+    getSectionCatalog(),
+  ]);
   if (!event || event.status !== "published") return { ok: false, code: "EVENT_NOT_AVAILABLE" };
 
-  const parsed = buildRegistrationSchema(rulesFor(event)).safeParse(resolveLegacyDepartment(raw));
+  // Students may only pick sections that are still offered; the college is resolved against every known one.
+  const parsed = buildRegistrationSchema(rulesFor(event), activeSections(catalog)).safeParse(resolveLegacyDepartment(raw, catalog));
   if (!parsed.success) {
     return { ok: false, code: "VALIDATION_ERROR", fields: parsed.error.flatten().fieldErrors as Record<string, string[]> };
   }

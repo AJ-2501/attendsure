@@ -1,13 +1,13 @@
 "use client";
 import { AlertTriangle, CheckCircle2, ChevronDown } from "lucide-react";
 import { clsx } from "clsx";
-import { DEPARTMENTS, isDepartment, SECTION_GROUPS_BY_DEPARTMENT, sectionsOf, yearLevelFromSection } from "@/lib/schemas";
+import { DEPARTMENTS, isDepartment, sectionGroupsFor, sectionsOf, yearLevelFromSection, type SectionCatalog } from "@/lib/schemas";
 
 type SelectProps = React.SelectHTMLAttributes<HTMLSelectElement> & { ref?: React.Ref<HTMLSelectElement> };
 
 /** True if the section can stay selected after switching to `department` (else the form should clear it). */
-export const sectionFitsDepartment = (section: string | null | undefined, department: string | null | undefined) =>
-  Boolean(section) && sectionsOf(department).includes(section!);
+export const sectionFitsDepartment = (sections: SectionCatalog, section: string | null | undefined, department: string | null | undefined) =>
+  Boolean(section) && sectionsOf(sections, department).includes(section!);
 
 function Message({ id, error, children }: { id: string; error?: string; children?: React.ReactNode }) {
   if (error) {
@@ -27,9 +27,11 @@ function Message({ id, error, children }: { id: string; error?: string; children
 /**
  * Two-step, dependent pickers shared by every student-details form:
  * 1. College / department, then 2. "Year level & section" (grouped by year, disabled until a college is chosen).
+ * The sections come from Admin → Sections (only the active ones are passed in).
  * The year level is never asked for: it follows from the section (a hidden input carries it for plain forms).
  */
 export default function DepartmentSectionFields({
+  sections,
   idPrefix = "",
   department,
   section,
@@ -40,6 +42,8 @@ export default function DepartmentSectionFields({
   yearLevelName,
   selectClassName,
 }: {
+  /** The sections students may pick (activeSections of the catalog). */
+  sections: SectionCatalog;
   idPrefix?: string;
   /** Current values, used to build the section list and show the derived year level. */
   department: string;
@@ -56,7 +60,7 @@ export default function DepartmentSectionFields({
   const deptId = `${idPrefix}department`;
   const secId = `${idPrefix}section`;
   const hasDept = isDepartment(department);
-  const year = section ? yearLevelFromSection(section) : null;
+  const year = section ? yearLevelFromSection(sections, section) : null;
   const selectClass = clsx("input appearance-none pr-9", selectClassName);
   const chevron = <ChevronDown className="w-4 h-4 absolute right-3 top-1/2 -translate-y-1/2 text-[#4b6362] pointer-events-none" aria-hidden="true" />;
 
@@ -93,7 +97,7 @@ export default function DepartmentSectionFields({
           >
             <option value="" disabled>{hasDept ? "Select year level & section…" : "Select college/department first…"}</option>
             {hasDept &&
-              SECTION_GROUPS_BY_DEPARTMENT[department].map((g) => (
+              sectionGroupsFor(sections, department).map((g) => (
                 <optgroup key={g.label} label={g.label}>
                   {g.sections.map((s) => <option key={s} value={s}>{s}</option>)}
                 </optgroup>

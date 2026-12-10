@@ -3,7 +3,7 @@ import { useActionState, useEffect, useRef, useState, useSyncExternalStore, useT
 import { useRouter } from "next/navigation";
 import { useFormStatus } from "react-dom";
 import { AlertTriangle, ChevronDown, Clock, Loader2, Lock, LogOut, Plus, QrCode, RefreshCw, Save, Sun } from "lucide-react";
-import { currentDepartmentAndSection } from "@/lib/schemas";
+import { currentDepartmentAndSection, type SectionCatalog } from "@/lib/schemas";
 import DepartmentSectionFields, { sectionFitsDepartment } from "@/components/DepartmentSectionFields";
 import { signOutEverywhere } from "@/lib/auth/sign-out";
 import { subscribeAsUser } from "@/lib/supabase/realtime";
@@ -483,10 +483,10 @@ function LockedField({ id, label, value, hint, mono }: { id: string; label: stri
 }
 
 /** Saved student details used for one-tap registration. Name and student ID are locked; college and section stay editable. */
-export function ProfileForm({ initial, open }: { initial: ProfileValues; open: boolean }) {
+export function ProfileForm({ initial, open, sections }: { initial: ProfileValues; open: boolean; sections: SectionCatalog }) {
   const [state, action] = useActionState<ProfileState, FormData>(saveProfileAction, null);
-  // Legacy values (e.g. "College of Nursing and Pharmacy", a typed-in section) start empty so the student picks from the new lists.
-  const saved = currentDepartmentAndSection(initial.department, initial.section);
+  // Legacy values (e.g. "College of Nursing and Pharmacy", a typed-in or since-removed section) start empty so the student picks again.
+  const saved = currentDepartmentAndSection(sections, initial.department, initial.section);
   const needsUpdate = !saved.department || !saved.section;
   const [department, setDepartment] = useState<string>(saved.department);
   const [section, setSection] = useState<string>(saved.section);
@@ -504,12 +504,13 @@ export function ProfileForm({ initial, open }: { initial: ProfileValues; open: b
         {needsUpdate && (
           <p role="note" className="flex items-start gap-2 rounded-xl border border-warning-500/40 bg-warning-50 px-3 py-2.5 text-sm text-[#5c3a06]">
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-warning-600" aria-hidden="true" />
-            <span>Colleges and sections are now picked from a list. Choose yours below and save before registering for an event.</span>
+            <span>Your saved college or section is no longer on the list. Choose yours below and save before registering for an event.</span>
           </p>
         )}
         <LockedField id="p-fullName" label="Full name" value={v.fullName} hint="From your Google account." />
         <LockedField id="p-studentId" label="Student ID" value={v.studentId} mono hint="Permanently linked to your account. Contact the event organizer if it's wrong." />
         <DepartmentSectionFields
+          sections={sections}
           idPrefix="p-"
           department={department}
           section={section}
@@ -519,7 +520,7 @@ export function ProfileForm({ initial, open }: { initial: ProfileValues; open: b
             onChange: (e) => {
               setDepartment(e.target.value);
               // A section from the other college no longer fits: clear it so the student picks again.
-              if (!sectionFitsDepartment(section, e.target.value)) setSection("");
+              if (!sectionFitsDepartment(sections, section, e.target.value)) setSection("");
             },
           }}
           sectionProps={{ name: "section", value: section, onChange: (e) => setSection(e.target.value) }}
